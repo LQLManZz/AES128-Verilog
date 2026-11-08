@@ -137,3 +137,19 @@
   - Chỉ chạy test liên quan: `test_image_view.py`, `test_menu.py`, `test_mono.py`, 40 test đạt. Chưa chạy toàn bộ test theo yêu cầu.
 
 
+---
+
+## Update Entry: 2026-11-08 — Đánh giá FX2LP (CY7C68013A) làm đường truyền PC → FPGA
+- **Date:** 2026-11-08
+- **Changed Files:**
+  - `realtime_env/docs/fx2lp_feasibility.md` (Created: báo cáo, thông số lý thuyết, nối chân J10, dự đoán, tiêu chí nghiệm thu)
+  - `realtime_env/rtl/aes256/tb_engine_fifo_stream.sv` (Created: đẩy engine 1 byte/clock như slave FIFO)
+  - `realtime_env/host/engine_ceiling.py` (Created: chạy testbench trên Questa, so với `gcm_model`)
+  - `realtime_env/host/link_predict.py` (Created: hồi quy log `uart12m`, dự đoán FX2LP)
+  - `realtime_env/tests/test_link_predict.py` (Created)
+- **Reason:** Người dùng muốn biết FX2LP có thay được `uart12m`/`spi40` không, với thông số lý thuyết và dự đoán từ log thật.
+- **Impact Summary:**
+  - Engine đo trong RTL: 8,66 MB/s payload (18,84 MB/s tổng hai chiều), giới hạn bởi `packet_builder` 4 clock/byte, không phải USB.
+  - Hồi quy 10 546 mẫu từ 92 lần chạy trên kit: `uart12m` = 3,31 ms + KB / 0,823 MB/s (R² 0,951).
+  - Dự đoán FX2LP với engine hiện tại: ảnh 512×512 từ 354 ms xuống ~33 ms, camera 1280×720 q100 từ 3,1 lên 30 fps. Chưa nghiệm thu trên phần cứng.
+  - Không sửa RTL hay link đang dùng.
