@@ -1,4 +1,4 @@
-﻿# Module AddRcon Design
+# Module AddRcon Design
 
 **Liên kết:** [[../Key Expansion.md|Tài liệu thuật toán]] | Tài liệu thuật toán đảo | [[KeyExpansion_Design.md|Thiết kế Top Level]]
 
