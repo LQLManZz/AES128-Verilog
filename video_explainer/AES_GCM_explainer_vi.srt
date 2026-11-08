@@ -1,0 +1,471 @@
+1
+00:00:01,500 --> 00:00:08,300
+Video này giải thích dự án AES-GCM IP Core: từ thuật toán, thiết kế RTL đến chạy thật trên FPGA.
+
+2
+00:00:08,400 --> 00:00:13,820
+Video gồm bốn phần, đi từ thuật toán đến hệ thống chạy thật.
+
+3
+00:00:15,170 --> 00:00:19,070
+Gửi dữ liệu qua mạng luôn có hai nỗi lo.
+
+4
+00:00:19,170 --> 00:00:23,070
+Thứ nhất: người khác có thể đọc trộm nội dung.
+
+5
+00:00:23,170 --> 00:00:28,520
+Thứ hai: gói tin bị sửa trên đường đi mà bên nhận không hề biết.
+
+6
+00:00:28,620 --> 00:00:35,300
+AES-GCM giải quyết cả hai trong một lượt: mã hóa + xác thực — gọi là AEAD.
+
+7
+00:00:36,650 --> 00:00:40,840
+Năm tham số cần nắm trước khi đi vào thiết kế.
+
+8
+00:00:40,940 --> 00:00:46,870
+Key 128 hoặc 256 bit: bí mật dùng chung — độ dài quyết định AES-128 hay AES-256.
+
+9
+00:00:46,970 --> 00:00:51,160
+IV 96 bit: số dùng một lần cho mỗi thông điệp.
+
+10
+00:00:51,260 --> 00:00:55,450
+Dữ liệu được xử lý theo khối 128 bit (16 byte).
+
+11
+00:00:55,550 --> 00:01:02,930
+AAD: dữ liệu đi kèm, không bị mã hóa nhưng vẫn được bảo vệ chống sửa — ví dụ header gói tin.
+
+12
+00:01:03,030 --> 00:01:07,970
+Tag 128 bit: “con dấu” xác thực gửi kèm bản mã.
+
+13
+00:01:09,320 --> 00:01:16,120
+Nền tảng là AES: mã hóa từng khối 16 byte, xếp thành ma trận 4 × 4 gọi là state.
+
+14
+00:01:16,220 --> 00:01:24,330
+Mỗi vòng gồm 4 bước: SubBytes, ShiftRows, MixColumns, AddRoundKey.
+
+15
+00:01:24,430 --> 00:01:30,530
+AES-128 chạy 10 vòng, AES-256 chạy 14 vòng; mỗi vòng dùng một round key riêng.
+
+16
+00:01:31,880 --> 00:01:37,520
+GCM dùng AES ở chế độ CTR (Counter): AES không mã hóa trực tiếp dữ liệu.
+
+17
+00:01:37,620 --> 00:01:42,680
+AES mã hóa các khối bộ đếm IV ‖ counter để sinh ra keystream.
+
+18
+00:01:42,780 --> 00:01:48,710
+Bản mã = Plaintext XOR keystream. Các khối độc lập nên phần cứng chạy song song được.
+
+19
+00:01:48,810 --> 00:01:55,490
+Giải mã chỉ cần XOR lại với đúng keystream đó: cùng một mạch cho cả hai chiều.
+
+20
+00:01:56,840 --> 00:02:01,610
+Phần xác thực dùng hàm băm GHASH: phép nhân trong trường Galois GF(2¹²⁸).
+
+21
+00:02:01,710 --> 00:02:06,190
+Khóa băm H = AES_K(0¹²⁸): mã hóa một khối toàn bit 0.
+
+22
+00:02:06,290 --> 00:02:13,930
+Lần lượt nạp AAD, Ciphertext rồi khối độ dài: X ← (X ⊕ khối) · H.
+
+23
+00:02:14,030 --> 00:02:18,220
+J0 = IV ‖ 0³¹1, và Tag = GHASH ⊕ AES_K(J0).
+
+24
+00:02:18,320 --> 00:02:26,160
+Bên nhận tính lại Tag: chỉ lệch 1 bit dữ liệu là Tag khác hoàn toàn → phát hiện giả mạo.
+
+25
+00:02:27,510 --> 00:02:32,860
+Quy tắc sống còn của GCM: không bao giờ dùng lại cặp Key + IV.
+
+26
+00:02:32,960 --> 00:02:38,600
+Lặp IV → cùng keystream → C1 ⊕ C2 = P1 ⊕ P2: lộ nội dung.
+
+27
+00:02:38,700 --> 00:02:46,540
+Tệ hơn, có thể giải ra H và tự ký Tag giả. Vì vậy host Python tăng IV cho từng chunk.
+
+28
+00:02:47,890 --> 00:02:50,920
+Top module AES_GCM.sv ghép ba khối lớn.
+
+29
+00:02:51,020 --> 00:02:55,790
+AES_CTR: mở rộng khóa, sinh keystream và mã hóa dữ liệu theo pipeline.
+
+30
+00:02:55,890 --> 00:03:00,080
+TagProcessing: tính GHASH, tạo Tag và so sánh khi giải mã.
+
+31
+00:03:00,180 --> 00:03:05,240
+CU: máy trạng thái phát các tín hiệu ready và điều phối toàn phiên.
+
+32
+00:03:05,340 --> 00:03:11,860
+AES_CTR chuyển cho TagProcessing ba giá trị: H, E = AES(J0) và CT.
+
+33
+00:03:13,210 --> 00:03:17,690
+Điểm then chốt: chỉ một pipeline AES phục vụ cả ba việc.
+
+34
+00:03:17,790 --> 00:03:22,850
+Mỗi khối đi kèm nhãn data_type 2 bit, chạy song song qua từng tầng.
+
+35
+00:03:22,950 --> 00:03:30,380
+01: khối 0 → ra H.  10: bộ đếm → ra keystream.  11: J0 → ra E.
+
+36
+00:03:30,480 --> 00:03:37,450
+Ở cuối pipeline, nhãn quyết định kết quả đi về đâu — không cần thêm lõi AES nào.
+
+37
+00:03:38,800 --> 00:03:42,700
+Pipeline nhận 1 khối 128 bit mỗi chu kỳ clock.
+
+38
+00:03:42,800 --> 00:03:50,200
+finish_reset xóa trạng thái thông điệp nhưng giữ round key và H → Key Reuse: đổi IV là chạy tiếp.
+
+39
+00:03:50,300 --> 00:03:57,690
+Bản 256 bit chỉ thay KeyExpansion_256 và pipeline 14 vòng — giao diện ngoài giữ nguyên.
+
+40
+00:03:59,040 --> 00:04:04,100
+KeyExpansion sinh các round key từ cipher key — mỗi chu kỳ một khóa.
+
+41
+00:04:04,200 --> 00:04:09,260
+Word cuối w3 đi qua GFunction: RotWord → SubWord → AddRcon (hằng số vòng).
+
+42
+00:04:09,360 --> 00:04:16,500
+4 word mới tạo bằng chuỗi XOR nối tiếp — đúng bốn dòng assign trong RTL.
+
+43
+00:04:16,600 --> 00:04:22,080
+Bộ đếm round_index chạy 0 → 9, ghi round_key[1..10], rồi bật expansion_finish.
+
+44
+00:04:22,180 --> 00:04:28,570
+Bản 256 bit: 15 round key, xen kẽ GFunction và chỉ SubWord, mất 13 chu kỳ.
+
+45
+00:04:29,920 --> 00:04:34,980
+S-Box không dùng bảng tra 256 ô mà được xây bằng mạch tổ hợp.
+
+46
+00:04:35,080 --> 00:04:40,430
+S-Box(x) = Affine( x⁻¹ trong GF(2⁸) ) — đúng định nghĩa toán học của AES.
+
+47
+00:04:40,530 --> 00:04:48,250
+Nghịch đảo 8 bit được hạ xuống trường hợp thành GF(((2²)²)²): chỉ còn các phép toán 4 bit.
+
+48
+00:04:48,350 --> 00:04:55,900
+Chuỗi Imp → S, C, X, Inv → ImpInv cho ít cổng logic hơn, góp phần giảm diện tích chip.
+
+49
+00:04:57,250 --> 00:05:01,730
+AES_encryption trải các vòng AES thành 12 tầng thanh ghi nối tiếp.
+
+50
+00:05:01,830 --> 00:05:06,600
+Mỗi tầng AES_round: thanh ghi → SubBytes → ShiftRows → MixColumns → AddRoundKey(round_key[i]).
+
+51
+00:05:06,700 --> 00:05:15,290
+Mỗi chu kỳ một khối mới vào, khối cũ tiến một tầng → 1 khối/chu kỳ sau 12 chu kỳ trễ.
+
+52
+00:05:15,390 --> 00:05:21,030
+Vòng cuối bỏ MixColumns; AES_finish = 1 khi không tầng nào còn dữ liệu hợp lệ.
+
+53
+00:05:21,130 --> 00:05:26,940
+Khi khối keystream tới tầng 10, data_req lấy plaintext tương ứng ra khỏi FIFO.
+
+54
+00:05:28,290 --> 00:05:32,480
+counter_generator ghép khối bộ đếm = IV ‖ (CTR + 1).
+
+55
+00:05:32,580 --> 00:05:39,960
+Khi CTR = 0, khối đó chính là J0 = IV ‖ 1: được chốt vào J0_register để cuối phiên tính E.
+
+56
+00:05:40,060 --> 00:05:45,700
+CTR tăng mỗi khi nạp dữ liệu; chạm 0xFFFFFFFF thì báo CTR_counter_overflow và CU ngừng nhận.
+
+57
+00:05:45,800 --> 00:05:51,440
+Plaintext chờ trong FIFO 16 × 129 bit: 128 bit dữ liệu + 1 cờ last.
+
+58
+00:05:51,540 --> 00:05:58,440
+Keystream ra khỏi pipeline đúng lúc plaintext ra khỏi FIFO: data_out = P ⊕ keystream.
+
+59
+00:05:59,790 --> 00:06:06,590
+Trái tim của GHASH: nhân 128 × 128 bit trong GF(2¹²⁸) — mạch tổ hợp, xong trong 1 chu kỳ.
+
+60
+00:06:06,690 --> 00:06:13,910
+Karatsuba: tách mỗi số thành nửa cao/thấp, chỉ cần 3 phép nhân nửa kích thước thay vì 4.
+
+61
+00:06:14,010 --> 00:06:21,810
+Đệ quy X128 → X64 → X32 → X16 → X8: còn 81 bộ nhân 8 bit thay vì 256.
+
+62
+00:06:21,910 --> 00:06:28,420
+Tích 256 bit được ReductionBlock rút gọn theo P(x) = x¹²⁸ + x⁷ + x² + x + 1.
+
+63
+00:06:28,520 --> 00:06:35,200
+GHASH.sv đảo thứ tự bit trước và sau bộ nhân để khớp quy ước bit của NIST.
+
+64
+00:06:36,550 --> 00:06:42,190
+GHASH.sv: một thanh ghi tích lũy ghash_out và một bộ nhân, cập nhật mỗi chu kỳ.
+
+65
+00:06:42,290 --> 00:06:47,350
+MUX chọn đầu vào theo thứ tự: AAD → CT → khối độ dài.
+
+66
+00:06:47,450 --> 00:06:54,470
+LengthBlockCounter cộng 16 cho mỗi khối (đếm byte), ghép thêm 3 bit 0 để đổi ra số bit.
+
+67
+00:06:54,570 --> 00:07:00,670
+Nạp xong khối độ dài → ghash_finish = 1, kết quả sẵn sàng cho Tag.
+
+68
+00:07:02,020 --> 00:07:05,630
+TagProcessing giữ ba thanh ghi: H_reg, E_reg và tag_ref_reg.
+
+69
+00:07:05,730 --> 00:07:12,240
+H_reg chỉ bị xóa khi nạp khóa mới — H được giữ lại giữa các thông điệp (Key Reuse).
+
+70
+00:07:12,340 --> 00:07:17,910
+Tag = ghash_out ⊕ E_reg. Khi giải mã: verify_pass = (Tag == tag_ref).
+
+71
+00:07:18,010 --> 00:07:24,690
+Mã hóa: GHASH nhận CT = P ⊕ keystream. Giải mã: CT chính là dữ liệu vào.
+
+72
+00:07:26,040 --> 00:07:30,520
+CU.sv là FSM 11 trạng thái điều khiển toàn bộ một phiên.
+
+73
+00:07:30,620 --> 00:07:41,290
+Mã hóa: nạp key → mở rộng khóa → chờ H → AAD → dữ liệu → chờ xử lý xong → FINISH.
+
+74
+00:07:41,390 --> 00:07:49,740
+Giải mã (mode = 1): thêm WAIT_TAG_REF và VERIFY_PASS để báo kết quả kiểm tra.
+
+75
+00:07:49,840 --> 00:07:57,980
+Chỉ nạp IV (Key Reuse) → nhảy thẳng từ IDLE; no_AAD → bỏ qua bước AAD.
+
+76
+00:07:58,080 --> 00:08:03,890
+FINISH phát finish → finish_reset xóa trạng thái thông điệp, sẵn sàng phiên mới.
+
+77
+00:08:05,240 --> 00:08:10,590
+realtime_env đưa IP lên kit PolarFire SoC Discovery và điều khiển từ PC bằng Python.
+
+78
+00:08:10,690 --> 00:08:16,040
+Một điểm vào duy nhất: python main.py — menu chọn Camera, Ảnh hoặc Raw text.
+
+79
+00:08:16,140 --> 00:08:22,200
+Bốn đường truyền; mặc định là UART 12 Mbaud qua cổng USB-C của kit.
+
+80
+00:08:22,300 --> 00:08:29,850
+Chưa có kit? --sim model / rtl / emu: software model, QuestaSim, hoặc giả lập theo tốc độ đo được.
+
+81
+00:08:31,200 --> 00:08:36,550
+Phía FPGA: aes_gcm_engine bọc lõi AES_GCM và không phụ thuộc đường truyền (UART hay SPI).
+
+82
+00:08:36,650 --> 00:08:45,320
+UART chạy ở 120 MHz từ PLL (10 xung/bit ở 12 Mbaud); lõi ở 50 MHz. Byte qua miền clock bằng toggle synchronizer.
+
+83
+00:08:45,420 --> 00:08:51,350
+RX FIFO 2048 byte cho phép PC gửi liền nhiều message mà không phải chờ từng ACK.
+
+84
+00:08:51,450 --> 00:08:58,840
+packet_parser tách gói → FSM nạp Key/IV/AAD/PT vào lõi → packet_builder đóng gói Ciphertext, Tag, Verify.
+
+85
+00:09:00,190 --> 00:09:06,120
+Giao thức nhị phân đơn giản: [CMD] [LENGTH] [PAYLOAD], giá trị mật mã gửi byte cao trước.
+
+86
+00:09:06,220 --> 00:09:12,570
+Lệnh từ PC: nạp Key, IV, AAD, Plaintext, Tag tham chiếu, rồi START_ENCRYPT hoặc START_DECRYPT.
+
+87
+00:09:12,670 --> 00:09:18,440
+FPGA trả: ACK, 0x90 CIPHERTEXT, 0x91 AUTH_TAG, 0x92 VERIFY_RESULT, hoặc mã lỗi 0xE0–0xE2.
+
+88
+00:09:18,540 --> 00:09:23,600
+Mỗi message tối đa 15 khối = 240 byte: LENGTH chỉ có 8 bit.
+
+89
+00:09:23,700 --> 00:09:30,090
+Giải mã sai Tag → FPGA giữ lại plaintext, chỉ trả AUTH_TAG và VERIFY = 0x00.
+
+90
+00:09:31,440 --> 00:09:35,920
+Bắt đầu với host/protocol.py: nơi định nghĩa opcode và cách đóng gói.
+
+91
+00:09:36,020 --> 00:09:41,500
+build_packet: bytes([cmd, length]) tạo 2 byte đầu, dấu + nối thêm payload.
+
+92
+00:09:41,600 --> 00:09:46,500
+Ví dụ gói LOAD_IV: 02 0C + 12 byte IV.
+
+93
+00:09:46,600 --> 00:09:54,780
+parse_packets làm ngược lại: đọc 2 byte đầu, cắt đúng LENGTH byte payload, lặp đến hết luồng.
+
+94
+00:09:56,130 --> 00:10:01,190
+host/framing.py: dữ liệu lớn (ảnh, khung video) được chia thành các chunk 240 byte.
+
+95
+00:10:01,290 --> 00:10:07,220
+List comprehension cắt dữ liệu: data[i : i + 240] với i = 0, 240, 480, …
+
+96
+00:10:07,320 --> 00:10:13,830
+Mỗi chunk là một thông điệp GCM riêng, IV riêng: advance_iv cộng chỉ số chunk vào 32 bit cuối.
+
+97
+00:10:13,930 --> 00:10:19,280
+AAD chỉ đi cùng chunk đầu; chunk cuối được zero_pad cho đủ khối 16 byte.
+
+98
+00:10:19,380 --> 00:10:26,770
+Kết quả là danh sách gói: KEY, rồi lặp IV → (AAD) → PLAINTEXT → START_ENCRYPT.
+
+99
+00:10:28,120 --> 00:10:33,760
+host/links.py không gửi một gói rồi đứng chờ: tối đa 32 message được “bay” cùng lúc.
+
+100
+00:10:33,860 --> 00:10:42,240
+Riêng UART: phản hồi chưa đọc không vượt 1900 byte — vì FT4232HL chỉ đệm 2 KB và không có flow control.
+
+101
+00:10:42,340 --> 00:10:49,190
+Mỗi đường truyền một thư viện: pyserial (UART), pyftdi (SPI qua FT232H), socket TCP (ESP32).
+
+102
+00:10:49,290 --> 00:10:56,550
+ESP32-S3 phát Wi-Fi riêng, nhận TCP cổng 5001 và đẩy ra SPI 40 MHz tới FPGA (firmware C, ESP-IDF).
+
+103
+00:10:57,900 --> 00:11:02,670
+host/gcm_model.py là bản sao phần mềm của FPGA, dựa trên thư viện pycryptodome.
+
+104
+00:11:02,770 --> 00:11:08,460
+AES.new(key, MODE_GCM, nonce=iv) → update(aad) → encrypt(data) → digest() ra Tag.
+
+105
+00:11:08,560 --> 00:11:15,070
+Mỗi chunk: Tag của IP đặt cạnh Tag của model → KHỚP hoặc LỆCH, ghi đầy đủ vào log.
+
+106
+00:11:15,170 --> 00:11:22,140
+Class Engine trả lời từng gói y như FPGA — chính là “board ảo” khi chạy --sim model.
+
+107
+00:11:23,490 --> 00:11:29,420
+Chế độ camera: ba thread chạy song song, nối nhau bằng hàng đợi FrameQueue nằm trong RAM.
+
+108
+00:11:29,520 --> 00:11:37,320
+Nén H.264 (PyAV) → FPGA mã hóa từng chunk → PC giải mã + kiểm Tag (pycryptodome) → giải nén.
+
+109
+00:11:37,420 --> 00:11:43,640
+H.264 nhỏ hơn JPEG 5–9 lần: ~3–5 KB/khung, nên UART 12 Mbaud chỉ bận ~20% ở 30 fps.
+
+110
+00:11:43,740 --> 00:11:52,120
+Cửa sổ OpenCV: ảnh gốc · bản mã hiển thị như nhiễu · ảnh giải mã, kèm fps, độ trễ, thông lượng.
+
+111
+00:11:52,220 --> 00:11:58,610
+Khung lỗi Tag hiện TAG FAIL, không lộ plaintext; hình chờ tới khung I kế tiếp.
+
+112
+00:11:59,960 --> 00:12:06,360
+Tóm tắt các thư viện ngoài mà realtime_env sử dụng.
+
+113
+00:12:06,460 --> 00:12:14,270
+Cộng với thư viện chuẩn: socket, threading, argparse, subprocess (gọi QuestaSim), multiprocessing, hmac, json.
+
+114
+00:12:15,620 --> 00:12:21,550
+Kiểm chứng bằng golden model C qua DPI-C: 14 kịch bản, 32/32 giao dịch PASS, coverage 100%.
+
+115
+00:12:21,650 --> 00:12:27,000
+ASIC Nangate 45 nm: 400 MHz → 51,2 Gbps, diện tích 0,295 mm², DRC/LVS sạch.
+
+116
+00:12:27,100 --> 00:12:32,910
+FPGA PolarFire MPFS095T: 50 MHz, 35 897 LUT, 8 233 FF — 6,4 Gbps.
+
+117
+00:12:33,960 --> 00:12:41,050
+Tóm lại: một lõi AES-GCM pipeline mã hóa và xác thực cùng lúc, kiểm chứng đầy đủ, chạy thật trên FPGA.
+
+118
+00:12:41,150 --> 00:12:49,310
+Cộng một môi trường Python đưa ảnh, file, camera đi qua phần cứng và tự kiểm tra từng Tag.
