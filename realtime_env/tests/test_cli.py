@@ -118,9 +118,13 @@ def test_bad_values_are_rejected(photo, tmp_path, flag, value):
                  *[item for pair in arguments.items() for item in pair]]) == 1
 
 
-def test_iv_reuse_warning_is_always_printed(photo, tmp_path, capsys):
-    assert run_image(photo, tmp_path) == 0
+def test_iv_reuse_warning_is_printed_for_raw_and_logged_for_images(photo, tmp_path, capsys, logs_in_tmp):
+    assert run_raw(tmp_path, "--data", "00" * 16) == 0
     assert "chỉ dùng một lần" in capsys.readouterr().out
+    assert run_image(photo, tmp_path) == 0
+    assert "chỉ dùng một lần" not in capsys.readouterr().out
+    log = next(logs_in_tmp.glob("*_image_*.log")).read_text(encoding="utf-8")
+    assert "INFO    iv       [!] Mỗi cặp key + IV chỉ dùng một lần" in log
 
 
 def test_short_aad_is_padded_with_a_warning(tmp_path, capsys):

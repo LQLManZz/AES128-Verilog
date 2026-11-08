@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
-from . import codec, console, esp_link, framing, gcm_model, image_io, links, menu, packet_file, run_log, selftest
+from . import codec, console, esp_link, framing, gcm_model, image_io, links, menu, packet_file, run_log, selftest, tagcheck
 from .packet_file import Packet
 from .protocol import (
     BURST_MESSAGES, CMD_LOAD_AAD, CMD_LOAD_IV, CMD_LOAD_KEY, CMD_LOAD_PLAINTEXT, CMD_LOAD_TAG_REF,
@@ -22,6 +22,8 @@ TAG_BYTES = 16
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".gif"}
 IV_WARNING = "[!] Mỗi cặp key + IV chỉ dùng một lần: lặp lại sẽ phá an toàn GCM. Hãy đổi IV sau mỗi lần chạy."
 ADVANCED = "--advanced"
+MONO = "--mono"  # Key, IV and AAD stay the same from image to image and run to run. The menu's default
+NO_MONO = "--no-mono"  # Menu only: asks key, IV and AAD every round and refuses a reused IV, as before
 DEFAULT_LINK = "uart12m"
 DEFAULT_QUALITY = 70
 LOG_DIR_ENV = "REALTIME_ENV_LOG_DIR"  # Tests point this at a temporary folder
@@ -63,7 +65,7 @@ def parse_hex(text: str, name: str, sizes: Optional[Iterable[int]] = None) -> by
     return data
 
 
-def read_secrets(args: argparse.Namespace, report: console.Report) -> Secrets:
+def read_secrets(args: argparse.Namespace, report: console.Report, warn: bool = True) -> Secrets:
     key = parse_hex(args.key, "Key", KEY_SIZES)
     iv = parse_hex(args.iv, "IV", (framing.IV_BYTES,))
     aad = parse_hex(args.aad, "AAD")
@@ -72,8 +74,19 @@ def read_secrets(args: argparse.Namespace, report: console.Report) -> Secrets:
     padded = framing.zero_pad(aad)
     if padded != aad:
         report.line(f"[!] AAD được đệm 0 từ {len(aad)} lên {len(padded)} byte: tag khác tag của AAD gốc.", "fail")
-    report.line(IV_WARNING, "fail")
+    if warn:
+        report.line(IV_WARNING, "fail")
+    else:
+        run_log.info("iv", IV_WARNING)
     return Secrets(key, iv, padded)
+
+
+def short_path(path: Path) -> str:
+    """Relative to realtime_env/ when inside it, so the console line fits."""
+    try:
+        return str(path.resolve().relative_to(APP_ROOT))
+    except ValueError:
+        return str(path)
 
 
 def link_options(args: argparse.Namespace) -> links.Options:
@@ -107,7 +120,8 @@ def report_overhead(packets: List[Packet], responses: List[Packet], data_bytes: 
 
 
 def decrypt_and_verify(key: bytes, messages: List[framing.Message], encrypted: List[framing.Reply], folder: Path,
-                       channel, report: console.Report) -> List[framing.Reply]:
+                       channel, report: console.Report, tables: bool = True) -> List[framing.Reply]:
+    """`tables=False` prints only the chunks that failed; the log always gets every chunk."""
     """Runs the ciphertext through START_DECRYPT and raises unless the IP verifies every tag."""
     expected_tags = [reply.tag for reply in encrypted]
     decrypt_tx = framing.build_decrypt_tx(key, messages, [reply.data for reply in encrypted], expected_tags)
@@ -125,17 +139,27 @@ def decrypt_and_verify(key: bytes, messages: List[framing.Message], encrypted: L
         failed += [] if passed else [index]
         note = "PASS" if passed else "FAIL, IP không xuất plaintext"
         rows.append((f"{index:<6} {want.hex():<33} {reply.tag.hex():<33} {note}", "pass" if passed else "fail"))
-    report.chunk_table(f"{'chunk':<6} {'TAG-REF':<33} {'TAG tính được':<33} VERIFY", rows, failed)
-    report.field("VERIFY", f"{sum(bool(reply.verified) for reply in decrypted)}/{len(decrypted)} PASS",
-                 "fail" if failed else "pass")
+    header = f"{'chunk':<6} {'TAG-REF':<33} {'TAG tính được':<33} VERIFY"
+    tagcheck.log_decrypt("DECRYPT", expected_tags, decrypted)
+    verdict = f"{sum(bool(reply.verified) for reply in decrypted)}/{len(decrypted)} PASS"
+    run_log.event("verify", verdict)
+    if tables:
+        report.chunk_table(header, rows, failed)
+        report.field("VERIFY", verdict, "fail" if failed else "pass")
+    elif failed:
+        report.line(f" {header}", "dim")
+        for index in failed:
+            report.line(f" {rows[index][0]}", "fail")
     framing.check_replies(expected_tags, decrypted)
     return decrypted
 
 
-def report_secrets(secrets: Secrets, report: console.Report) -> None:
+def report_secrets(secrets: Secrets, report: console.Report, mono: bool = False) -> None:
     report.field("KEY", f"{console.grouped(secrets.key)}   (AES-{len(secrets.key) * 8}, gửi rõ, chỉ dùng key demo)")
     report.field("IV", f"{console.grouped(secrets.iv)}   (chunk đầu, 32 bit cuối tăng theo chunk)")
     report.field("AAD", console.grouped(secrets.aad) if secrets.aad else "(không có)")
+    if mono:
+        report.field("Chế độ", "--mono, key, IV và AAD cố định", "dim")
 
 
 def encrypt_rows(messages: List[framing.Message], replies: List[framing.Reply]) -> List[Tuple[str, str]]:
@@ -153,6 +177,7 @@ def run_image(image: Path, args: argparse.Namespace, secrets: Secrets, channel, 
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "decrypted.png").unlink(missing_ok=True)  # A failed run must not leave an older image behind
     picture.save(folder / "preview.png")
+    mono = getattr(args, "mono", False)
 
     packets = framing.build_tx(pixels, secrets.key, secrets.iv, secrets.aad, args.chunk_blocks)
     key, messages = framing.split_tx(packets)
@@ -162,9 +187,10 @@ def run_image(image: Path, args: argparse.Namespace, secrets: Secrets, channel, 
     packet_file.write_stream(packets, folder / "tx", f"{image.name} | {width}x{height} {depth} | {layout.chunks} chunks")
 
     report.section("ENCODE", image.name)
-    report.field("Ảnh", f"{width}x{height} {depth}, {len(pixels)} B, sha256 {console.digest(pixels)}")
+    report.field("Ảnh", f"{width}x{height} {depth}, {len(pixels)} B")
+    run_log.info("image", f"{image.name}: sha256 {console.digest(pixels)}")
     report.field("AES", f"AES-{len(key) * 8}-GCM, {layout.chunks} chunk, {layout.chunk_blocks} block/chunk")
-    report_secrets(secrets, report)
+    report_secrets(secrets, report, mono)
 
     report.section("SIMULATE" if args.sim else "SEND", "mã hoá")
     responses = answer_stream(packets, f"{folder.name}_enc", channel, report)
@@ -174,21 +200,22 @@ def run_image(image: Path, args: argparse.Namespace, secrets: Secrets, channel, 
         report.line(f"[!] Cố ý lật 1 bit ciphertext của chunk {args.tamper_chunk} trước khi giải mã", "fail")
     packet_file.write_stream(responses, folder / "rx", "IP responses to tx")
     encrypted = framing.split_rx(responses)
-    report.chunk_table(f"{'chunk':<6} {'IV':<26} {'AAD':<5} TAG", encrypt_rows(messages, encrypted))
+    tagcheck.log_encrypt("ENCRYPT", key, messages, encrypted)
 
     report.section("DECODE", "ảnh mã")
     cipher = framing.join_chunks(layout, [reply.data for reply in encrypted])
     image_io.save_image(cipher, width, height, channels, folder / "cipher.png")
-    report.field("Ảnh", f"{folder / 'cipher.png'}: sha256 {console.digest(cipher)}")
+    report.field("Ảnh", short_path(folder / "cipher.png"))
+    run_log.info("image", f"cipher.png: sha256 {console.digest(cipher)}")
     report.pictures([("preview.png (ảnh gốc)", folder / "preview.png"), ("cipher.png (ảnh mã)", folder / "cipher.png")])
 
-    decrypted = decrypt_and_verify(key, messages, encrypted, folder, channel, report)
+    decrypted = decrypt_and_verify(key, messages, encrypted, folder, channel, report, tables=False)
     restored = framing.join_chunks(layout, [reply.data for reply in decrypted])
     image_io.save_image(restored, width, height, channels, folder / "decrypted.png")
     report.pictures([("decrypted.png (ảnh giải mã)", folder / "decrypted.png")])
     if restored != pixels:
         raise ValueError("decrypted image differs from preview.png")
-    report.line(f"[+] {image.name}: round trip OK, pixel giống hệt ảnh gốc, all {layout.chunks} tags verified", "pass")
+    run_log.event("image", f"{image.name}: round trip OK, {layout.chunks} tag verified")
 
 
 def image_paths(sources: List[Path]) -> List[Path]:
@@ -209,28 +236,54 @@ def image_mode(args: argparse.Namespace) -> int:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     first = console.Report(args.show_chunks)
-    secrets = read_secrets(args, first)
+    secrets = read_secrets(args, first, warn=False)
     channel = links.open_channel(args.link, args.sim, link_options(args), secrets.key)
     suffix = "_tamper" if args.tamper_chunk is not None else ""
     failed = 0
     iv = secrets.iv
+    shown = []
     try:
         for index, image in enumerate(images):
             report = first if index == 0 else console.Report(args.show_chunks)
             current = Secrets(secrets.key, iv, secrets.aad)
+            folder = args.output_dir / image.name
             try:
                 run_image(image, args, current, channel, report)
-                chunks = framing.Layout.load(args.output_dir / image.name / "session.json").chunks
-                iv = framing.advance_iv(iv, chunks)  # Several images under one key must not share an IV
+                chunks = framing.Layout.load(folder / "session.json").chunks
+                verdict, passed = f"PASS, {chunks}/{chunks} tag", True   
+                if not getattr(args, "mono", False):  # --mono restarts every image at the same IV, on purpose
+                    iv = framing.advance_iv(iv, chunks)  # Several images under one key must not share an IV
             except (ValueError, OSError, TimeoutError) as error:
                 report.line(f"[!] {image.name}: {error}", "fail")
                 failed += 1
-            folder = args.output_dir / image.name
+                verdict, passed = str(error), False
             if folder.is_dir():
                 report.save_png(folder / f"console_{args.sim or args.link}{suffix}.png")
+                shown.append((image.name, folder, image_detail(folder, secrets.key), verdict, passed))
     finally:
         channel.close()
+    if shown and not args.no_window and sys.stdout.isatty():  # Tests and pipes get no window
+        show_images(shown)
     return 1 if failed else 0
+
+
+def image_detail(folder: Path, key: bytes) -> str:
+    try:
+        layout = framing.Layout.load(folder / "session.json")
+    except (OSError, ValueError):
+        return "?"
+    depth = "RGB8" if layout.channels == 3 else "gray8"
+    return f"{layout.width}x{layout.height} {depth} | AES-{len(key) * 8}-GCM, {layout.chunks} chunk"
+
+
+def show_images(shown: List[Tuple[str, Path, str, str, bool]]) -> None:
+    """The three-panel window, after the link is closed so it never slows a run."""
+    try:
+        from . import image_view  # Needs OpenCV, which only the windows use
+    except ImportError as error:
+        print(f"[!] Không mở được window ảnh: {error}")
+        return
+    image_view.show([image_view.Shown(*item) for item in shown])
 
 
 def raw_packets(secrets: Secrets, data: bytes, tag: bytes, decrypt: bool) -> List[Packet]:
@@ -258,12 +311,16 @@ def raw_message(args: argparse.Namespace, secrets: Secrets, channel, report: con
     tag = parse_hex(args.tag, "Tag", (TAG_BYTES,)) if decrypt else b""
 
     report.section("RAW", args.op)
-    report_secrets(secrets, report)
+    report_secrets(secrets, report, getattr(args, "mono", False))
     report.field("Dữ liệu", console.grouped(padded))
     if decrypt:
         report.field("TAG-REF", tag.hex())
     packets = raw_packets(secrets, padded, tag, decrypt)
     reply = framing.split_rx(answer_stream(packets, "raw", channel, report))[0]
+    if decrypt:
+        tagcheck.log_decrypt("RAW decrypt", [tag], [reply])
+    else:
+        tagcheck.log_encrypt("RAW encrypt", secrets.key, framing.split_tx(packets)[1], [reply])
     report.field("Kết quả", console.grouped(reply.data) if reply.data else "(IP không xuất dữ liệu)")
     report.field("TAG", reply.tag.hex())
     if decrypt:
@@ -289,7 +346,7 @@ def raw_file(args: argparse.Namespace, secrets: Secrets, channel, report: consol
 
     report.section("ENCODE", path.name)
     report.field("File", f"{len(data)} B, sha256 {console.digest(data)}, {layout.chunks} chunk")
-    report_secrets(secrets, report)
+    report_secrets(secrets, report, getattr(args, "mono", False))
 
     report.section("SIMULATE" if args.sim else "SEND", "mã hoá")
     responses = answer_stream(packets, f"{folder.name}_enc", channel, report)
@@ -299,7 +356,10 @@ def raw_file(args: argparse.Namespace, secrets: Secrets, channel, report: consol
         report.line(f"[!] Cố ý lật 1 bit ciphertext của chunk {args.tamper_chunk} trước khi giải mã", "fail")
     packet_file.write_stream(responses, folder / "rx", "IP responses to tx")
     encrypted = framing.split_rx(responses)
-    report.chunk_table(f"{'chunk':<6} {'IV':<26} {'AAD':<5} TAG", encrypt_rows(messages, encrypted))
+    header = f"{'chunk':<6} {'IV':<26} {'AAD':<5} TAG"
+    rows = encrypt_rows(messages, encrypted)
+    tagcheck.log_encrypt("ENCRYPT", key, messages, encrypted)
+    report.chunk_table(header, rows)
 
     decrypted = decrypt_and_verify(key, messages, encrypted, folder, channel, report)
     restored = framing.join_chunks(layout, [reply.data for reply in decrypted])
@@ -400,6 +460,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="main.py", description=f"AES-GCM IP over UART 12 Mbaud. No command: menu. {ADVANCED} unlocks the other "
                                     f"links, simulators and options, in the menu and here.")
     parser.add_argument(ADVANCED, action="store_true", help="Unlock every link, simulator, option and command")
+    parser.add_argument(MONO, action="store_true",
+                        help="raw, image, camera: every image and every round of the menu keeps the same key, IV and "
+                             "AAD. Repeats the IV, so for demos only. On by default in the menu")
+    parser.add_argument(NO_MONO, action="store_true", help="Menu only: ask key, IV and AAD every round")
     commands = parser.add_subparsers(dest="command")
 
     raw_cmd = commands.add_parser("raw", help="One message from your own values, or one binary file")
@@ -414,9 +478,12 @@ def build_parser() -> argparse.ArgumentParser:
     image_cmd.add_argument("images", nargs="*", type=Path, help="Image files or folders (default: input/)")
     add_common_options(image_cmd)
     add_output_options(image_cmd)
-    image_cmd.add_argument("--size", type=parse_size, default=(256, 256), help="Size WIDTHxHEIGHT (default: 256x256)")
+    image_cmd.add_argument("--size", type=parse_size, default=None,
+                           help="Size WIDTHxHEIGHT (default: the size of each image)")
     image_cmd.add_argument("--fit", choices=["crop", "pad"], default="crop", help="Match the aspect ratio (default: crop)")
     image_cmd.add_argument("--gray", action="store_true", help="Force one channel (default: keep color as RGB)")
+    image_cmd.add_argument("--no-window", action="store_true",
+                           help="Do not open the window of original, cipher and decrypted images")
 
     camera_cmd = commands.add_parser("camera", help="Realtime: the PC compresses JPEG, the IP encrypts")
     add_common_options(camera_cmd)
@@ -508,10 +575,11 @@ def dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_command(argv: List[str], advanced: bool) -> int:
-    """Runs one command line, logging it. --advanced may stand anywhere in `argv`."""
+def run_command(argv: List[str], advanced: bool, mono: bool = False) -> int:
+    """Runs one command line, logging it. --advanced and --mono may stand anywhere in `argv`."""
     advanced = advanced or ADVANCED in argv
-    argv = [token for token in argv if token != ADVANCED]
+    mono = mono or MONO in argv
+    argv = [token for token in argv if token not in (ADVANCED, MONO)]
     try:
         args = build_parser().parse_args(argv)
     except SystemExit as stop:  # argparse has printed why
@@ -520,11 +588,15 @@ def run_command(argv: List[str], advanced: bool) -> int:
     if reason:
         print(f"[!] {reason} cần {ADVANCED}: python main.py {ADVANCED} ...")
         return 2
+    if mono and args.command not in ("raw", "image", "camera"):
+        print(f"[!] {MONO} chỉ dùng cho raw, image và camera")
+        return 2
+    args.mono = mono
     logged = args.command in LOGGED_COMMANDS
     code = 1
     try:
         if logged:
-            start_log(args, ([ADVANCED] if advanced else []) + argv)
+            start_log(args, ([ADVANCED] if advanced else []) + ([MONO] if mono else []) + argv)
         code = dispatch(args)
     except (ValueError, OSError, TimeoutError) as error:
         print(f"[!] {error}")
@@ -544,8 +616,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
 
     argv = sys.argv[1:] if argv is None else argv
-    advanced = ADVANCED in argv
-    rest = [token for token in argv if token != ADVANCED]
-    if not rest:
-        return menu.run_menu(input, lambda arguments: run_command(arguments, advanced), advanced)
-    return run_command(rest, advanced)
+    advanced, mono = ADVANCED in argv, MONO in argv
+    rest = [token for token in argv if token not in (ADVANCED, MONO, NO_MONO)]
+    if not rest:  # The menu runs --mono unless told otherwise
+        return menu.run_menu(input, lambda arguments: run_command(arguments, advanced), advanced,
+                             mono=NO_MONO not in argv)
+    if NO_MONO in argv:
+        print(f"[!] {NO_MONO} chỉ dùng cho menu: dòng lệnh vốn không có --mono")
+        return 2
+    return run_command(rest, advanced, mono)

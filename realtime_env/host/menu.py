@@ -1,5 +1,8 @@
 """Menu shown when main.py runs without a command: few words, UART 12 Mbaud, round after round.
 
+It runs --mono unless started with --no-mono: key, IV and AAD are asked once, in the first round, and
+every later round of camera, image or raw reuses them.
+
 Each round asks only what that mode needs, builds the same command line you could type, and runs
 it. `--advanced` adds the other links, the simulators and the extra options, as on the command line.
 """
@@ -10,7 +13,7 @@ from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 from .links import LINKS
 
-DEFAULTS = {"size": "640x480", "quality": "70", "fps": "0", "image_size": "256x256"}
+DEFAULTS = {"size": "640x480", "quality": "70", "fps": "0"}
 PROMPTS = {
     "header": "AES-GCM | {link} | {port}",
     "pick": "> ",
@@ -26,7 +29,7 @@ PROMPTS = {
     "tamper": "Lật bit mỗi N khung (0 = tắt): ",
     "paced": "ESP32 tự điều phối burst? y/N: ",
     "image": "Ảnh/thư mục: ",
-    "image_size": "Kích thước WxH ({def}): ",
+    "image_size": "Kích thước WxH (gốc): ",
     "raw": "File/Raw hex: ",
     "tag": "Tag-Reference (trống = mã hoá): ",
     "aes": "AES [1 128, 2 256] (2): ",
@@ -35,6 +38,7 @@ PROMPTS = {
     "aad": "AAD hex (trống): ",
     "port": "Cổng COM: ",
     "again": "Enter để về menu ",
+    "mono_kept": "Cipherkey, IV, AAD cố định (--mono)",
 }
 MODES = (("camera", "Camera"), ("image", "Img"), ("raw", "Raw text"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
@@ -54,6 +58,8 @@ class Session:
     port: Optional[str] = None  # Channel D of the kit, found or typed once per session
     found: bool = False
     used: Set[Tuple[str, str]] = field(default_factory=set)  # (key, first 8 bytes of IV): the counter is the rest
+    mono: bool = False
+    mono_secrets: Optional[List[str]] = None  # Key, IV, AAD: asked in the first round of any mode, kept
 
 
 def find_kit_port() -> Optional[str]:
@@ -127,7 +133,7 @@ def header(session: Session) -> str:
         where = f"{session.port} (kênh D)" if session.found else (session.port or "chưa thấy kit")
     else:
         where = "192.168.4.1" if preset.transport == "esp" else "FT232H"
-    return PROMPTS["header"].format(link=preset.label, port=where)
+    return PROMPTS["header"].format(link=preset.label, port=where) + (" | --mono" if session.mono else "")
 
 
 def menu_items(session: Session) -> List[Tuple[str, str]]:
@@ -185,9 +191,20 @@ def camera_arguments(ask: Ask, session: Session) -> List[str]:
 
 def image_arguments(ask: Ask) -> List[str]:
     path = ask(PROMPTS["image"]).strip()
-    size = ask_until(ask, PROMPTS["image_size"].format(**{"def": DEFAULTS["image_size"]}), size_check,
-                     DEFAULTS["image_size"])
-    return ([path] if path else []) + (["--size", size] if size != DEFAULTS["image_size"] else [])
+    size = ask_until(ask, PROMPTS["image_size"], lambda a: None if not a else size_check(a))
+    return ([path] if path else []) + (["--size", size] if size else [])
+
+
+def mono_arguments(ask: Ask, session: Session) -> List[str]:
+    """Key, IV and AAD once per session: every later round, of any mode, reuses them."""
+    if session.mono_secrets is None:
+        key = clean_hex(ask_until(ask, PROMPTS["key"], hex_check((16, 32), "Cipherkey")))
+        iv = clean_hex(ask_until(ask, PROMPTS["iv"], hex_check((12,), "IV")))
+        aad = clean_hex(ask_until(ask, PROMPTS["aad"], hex_check(range(1, 241), "AAD", optional=True)))
+        session.mono_secrets = ["--key", key, "--iv", iv] + (["--aad", aad] if aad else [])
+    else:
+        print(PROMPTS["mono_kept"])
+    return ["--mono", *session.mono_secrets]
 
 
 def raw_arguments(ask: Ask) -> List[str]:
@@ -227,14 +244,16 @@ def ask_round(ask: Ask, session: Session) -> Optional[Tuple[List[str], Optional[
     else:
         options = raw_arguments(ask)
     arguments = [mode, *options, *link_arguments(ask, session, sim)]
+    if session.mono:
+        return arguments + mono_arguments(ask, session), None
     secrets, pair = secret_arguments(ask, session)
     return arguments + secrets, pair
 
 
 def run_menu(ask: Ask, execute: Callable[[List[str]], int], advanced: bool = False,
-             find_port: Callable[[], Optional[str]] = find_kit_port) -> int:
+             find_port: Callable[[], Optional[str]] = find_kit_port, mono: bool = False) -> int:
     """Rounds until Exit. Returns the exit code of the last run."""
-    session = Session(advanced)
+    session = Session(advanced, mono=mono)
     code = 0
     try:
         if advanced:

@@ -47,7 +47,9 @@ IV hex:
 AAD hex (trống):
 ```
 
-Nhấn Enter để dùng giá trị trong ngoặc. Không thấy kit thì menu hỏi `Cổng COM:` một lần cho cả phiên. Menu từ chối chạy lại cùng key với IV trùng 8 byte đầu trong cùng phiên, vì 4 byte cuối là bộ đếm chunk.
+Nhấn Enter để dùng giá trị trong ngoặc. Không thấy kit thì menu hỏi `Cổng COM:` một lần cho cả phiên.
+
+Menu chạy `--mono` mặc định: `Cipherkey hex:`, `IV hex:` và `AAD hex (trống):` chỉ hỏi ở vòng đầu, dù vòng đó là Camera, Img hay Raw text, và mọi vòng sau dùng lại. Enter ở câu AAD nghĩa là không có AAD. `python main.py --no-mono` trở về cách cũ: hỏi key, IV, AAD mỗi vòng và từ chối chạy lại cùng key với IV trùng 8 byte đầu, vì 4 byte cuối là bộ đếm chunk.
 
 Hoặc đưa đủ tham số. Không có `--advanced` thì dòng lệnh chỉ nhận những gì menu thường hỏi: `--link uart12m`, `--sim model`, `-p`, `--key`, `--iv`, `--aad`, `--size`, `--quality`, `--fpga-decrypt`, `--fps`, `--data`, `--file`, `--op`, `--tag`.
 
@@ -94,9 +96,32 @@ Tốc độ trên là đoạn tới FPGA với host lý tưởng. Với `spi40`,
 |---|---|
 | `raw --data` | Đúng một message GCM từ giá trị bạn đưa, tối đa 240 byte. `--op decrypt --tag <hex>` để giải mã có `VERIFY` |
 | `raw --file` | File nhị phân bất kỳ: chia chunk, mã hoá, giải mã, so từng byte |
-| `image` | Ảnh hoặc thư mục ảnh, in từng bước và lưu `console_<link>.png` |
+| `image` | Ảnh hoặc thư mục ảnh, gửi nguyên pixel nên không mất dữ liệu. Giữ kích thước gốc của ảnh, `--size WxH` để đổi. In từng bước và lưu `console_<link>.png`. `--mono` giữ key, IV và AAD cố định, xem mục dưới |
 | `camera` | PC nén H.264, FPGA mã hoá, PC giải mã và giải nén. `--quality` 1..100, mặc định 70 (CRF 23). `--fpga-decrypt` cho FPGA giải mã và kiểm tag, gấp đôi dữ liệu trên đường truyền. `--fps N` gửi tối đa N khung mỗi giây. Với `--advanced`: `--codec jpeg` dùng JPEG như trước, `--source <video>` thay camera |
 | `selftest` | Chỉ với `--advanced`. Chạy các vector NIST qua đường truyền đang chọn, `--aes 128` hoặc `256` |
+
+### Console của chế độ ảnh
+
+![Console ảnh 512×512 với --mono, chạy qua software model](docs/console_image_mono.png)
+
+- **Window ảnh** mở sau khi chạy xong, như window camera: ảnh gốc, ảnh mã và ảnh giải mã cạnh nhau, đúng từng pixel. Ảnh trên 512 px được thu nhỏ mượt, ảnh dưới 256 px được phóng to theo bội số nguyên. Ô dưới ghi kích thước, số chunk và kết quả tag. Thư mục nhiều ảnh: ←/→ hoặc n/p để đổi ảnh, q hoặc Esc để đóng. Terminal không in ảnh nữa: ảnh chỉ xem trong window và trong `console_<link>.png`. Chỉ mở khi chạy trong terminal; `--advanced ... --no-window` để tắt.
+- **Ảnh hiện ở kích thước gốc** và giữ đúng tỉ lệ. Ảnh lớn hơn 1024 px được thu nhỏ mượt. Ảnh nhỏ hơn 256 px được phóng to theo bội số nguyên, mỗi pixel thành một ô vuông rõ.
+- **Đường dẫn ngắn**, tính từ `realtime_env/`.
+- **Không in ra console:** SHA-256, bảng tag mã hoá, bảng VERIFY, dòng `VERIFY`, cảnh báo IV và dòng `round trip OK`. Tất cả nằm trong file log, bảng tag ghi đủ mọi chunk không rút gọn.
+- **Vẫn in khi có lỗi:** chunk lỗi tag kèm tiêu đề cột, và dòng `[!] <ảnh>: ...`.
+- Chế độ `raw --file` giữ console như cũ, với `--show-chunks` chunk đầu và cuối.
+
+### `--mono`
+
+Key, IV và AAD cố định qua mọi lần chạy. Dùng được cho `raw`, `image`, `camera`, không cần `--advanced`, đứng ở đâu trên dòng lệnh cũng được. Menu bật sẵn, `--no-mono` để tắt.
+
+| Ở đâu | Việc làm |
+|---|---|
+| Menu (`python main.py`) | Vòng đầu tiên hỏi `Cipherkey hex:`, `IV hex:` và `AAD hex (trống):`. Các vòng sau, mọi chế độ, in `Cipherkey, IV, AAD cố định (--mono)` và dùng lại |
+| Dòng lệnh `image` | Mỗi ảnh trong thư mục bắt đầu lại từ đúng `--iv`, nên cùng ảnh luôn ra cùng `cipher.png` và cùng tag. Không có `--mono` thì IV tăng tiếp từ ảnh này sang ảnh sau |
+| Dòng lệnh `raw`, `camera` | Một lần chạy vốn bắt đầu từ `--iv`; cờ chỉ ghi `Chế độ --mono` vào console và log |
+
+Trong một lần chạy, 32 bit cuối của IV vẫn tăng theo chunk, và với camera theo từng khung. Giữa các ảnh và các lần chạy thì IV lặp lại, nên GCM mất an toàn: chỉ dùng cho demo.
 
 ### Codec của camera
 
@@ -172,6 +197,7 @@ Mỗi lần chạy `raw`, `image`, `camera` hoặc `selftest` ghi `logs/<ngày>_
 | `EVENT` | Mở cổng, mỗi lần trao đổi với IP, đệm, mở camera, codec, tag lỗi, khung IDR, lý do dừng |
 | `FRAME` | Mỗi khung camera: loại I/P, byte đã nén, số chunk, byte gửi và nhận, thời gian nén, trên đường truyền, giải nén, độ trễ, tag |
 | `STAT` | Mỗi giây: fps, MB/s, p95, số lỗi tag, số khung bỏ, hàng đợi, độ trễ hiển thị |
+| `TAG` | Mọi chế độ, mọi chunk, không rút gọn. Mã hoá: `TAG (IP)` cạnh `TAG-REF (model)`, tag software model tính lại từ cùng key, IV, AAD và dữ liệu. Giải mã: `TAG-REF (lúc mã hoá)` cạnh `TAG (IP tính)`, `VERIFY (IP)` và cột so sánh của host. Self-test: tag IP cạnh tag NIST. Camera đánh số `khung/chunk`. Cột `SO SÁNH` ghi `KHỚP` hoặc `LỆCH`, và dòng `EVENT tags` đếm số chunk lệch |
 | `CONSOLE` | Mọi dòng đã in ra console |
 | `ERROR`, `TRACE` | Lỗi và traceback |
 

@@ -2,7 +2,7 @@
 
 from typing import Dict, List
 
-from . import console, framing
+from . import console, framing, run_log
 from .protocol import (
     CMD_LOAD_AAD, CMD_LOAD_IV, CMD_LOAD_KEY, CMD_LOAD_PLAINTEXT, CMD_LOAD_TAG_REF, CMD_START_DECRYPT,
     CMD_START_ENCRYPT,
@@ -70,14 +70,23 @@ def run(channel, key_bytes: int, report: console.Report) -> int:
     report.section("SELF-TEST NIST", f"AES-{key_bytes * 8}")
     report.field("Nguồn", channel.label, "dim")
     failed = 0
+    rows = []
     for vector in vectors_for(key_bytes):
         reply = framing.split_rx(channel.exchange(packets_of(vector), "selftest").responses)[0]
-        passed = reply.data == vector["expected_ct"] and reply.tag == vector["expected_tag"]
+        tag_same, data_same = reply.tag == vector["expected_tag"], reply.data == vector["expected_ct"]
+        passed = tag_same and data_same
+        verify = "-"
         if vector["mode"] == "DEC":
+            verify = "PASS" if reply.verified else "FAIL"
             passed = passed and bool(reply.verified)
         failed += not passed
+        rows.append(f"{vector['name']:<30} {vector['mode']:<4} {reply.tag.hex():<32} {vector['expected_tag'].hex():<32} "
+                    f"{'KHỚP' if tag_same else 'LỆCH':<5} {'KHỚP' if data_same else 'LỆCH':<8} {verify}")
         report.line(f" {vector['name']:<32} {'PASS' if passed else 'FAIL'}   tag {reply.tag.hex()}",
                     "pass" if passed else "fail")
+    run_log.event("tags", f"SELF-TEST: {len(rows)} vector, {len(rows) - failed} đạt")
+    run_log.table(f"{'vector':<30} {'mode':<4} {'TAG (IP)':<32} {'TAG-REF (NIST)':<32} {'TAG':<5} {'DỮ LIỆU':<8} VERIFY",
+                  rows)
     report.field("Kết quả", f"{len(VECTORS[key_bytes]) - failed}/{len(VECTORS[key_bytes])} PASS",
                  "fail" if failed else "pass")
     return 1 if failed else 0

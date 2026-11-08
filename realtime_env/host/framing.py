@@ -208,6 +208,18 @@ def wire_bytes(packets: List[Packet]) -> int:
     return sum(2 + len(payload) for _, payload in packets)
 
 
+def messages(packets: List[Packet]) -> Iterator[List[Packet]]:
+    """Splits a stream after each START; packets after the last START form the final group."""
+    group = []
+    for packet in packets:
+        group.append(packet)
+        if packet[0] in (CMD_START_ENCRYPT, CMD_START_DECRYPT):
+            yield group
+            group = []
+    if group:
+        yield group
+
+
 def batches(packets: List[Packet], window: int) -> Iterator[List[Packet]]:
     """Groups a stream so each group holds at most `window` messages.
 

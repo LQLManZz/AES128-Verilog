@@ -9,7 +9,7 @@ from typing import Callable, List, NamedTuple, Optional, Tuple
 import cv2
 import numpy as np
 
-from . import camera_view, codec, console, framing, gcm_model, run_log
+from . import camera_view, codec, console, framing, gcm_model, run_log, tagcheck
 from .camera_view import Backlog, FrameResult
 from .codec import compress  # noqa: F401  (kept here for callers of the JPEG path)
 from .pipeline import FrameQueue, Stages
@@ -199,8 +199,9 @@ class Stats:
 
 
 def decrypt_on_fpga(key: bytes, messages: List[framing.Message], encrypted: List[framing.Reply], channel,
-                    stats: Stats, wire: Optional[List[int]] = None) -> List[bytes]:
-    """`wire`, when given, collects the bytes sent and received, for the frame log."""
+                    stats: Stats, wire: Optional[List[int]] = None,
+                    replies: Optional[List[framing.Reply]] = None) -> List[bytes]:
+    """`wire` collects the bytes sent and received, `replies` what the IP answered, both for the log."""
     expected = [reply.tag for reply in encrypted]
     packets = framing.build_decrypt_tx(key, messages, [reply.data for reply in encrypted], expected)
     responses = channel.exchange(packets, "camera_dec").responses
@@ -210,6 +211,8 @@ def decrypt_on_fpga(key: bytes, messages: List[framing.Message], encrypted: List
         wire[0] += sent
         wire[1] += received
     decrypted = framing.split_rx(responses)
+    if replies is not None:
+        replies.extend(decrypted)
     framing.check_replies(expected, decrypted)
     return [reply.data for reply in decrypted]
 
@@ -246,6 +249,7 @@ class Encrypted:
     chunks: Optional[List[bytes]] = None  # Set by the link stage when the IP decrypted the frame
     link_ms: float = 0.0
     wire: List[int] = field(default_factory=lambda: [0, 0])  # Bytes sent and received for this frame
+    decrypted: List[framing.Reply] = field(default_factory=list)  # The IP's answers when it decrypted the frame
 
 
 class FrameStream:
@@ -268,6 +272,7 @@ class FrameStream:
         self._stages = Stages([self._compress_stage, self._link_stage, self._decrypt_stage], self.stop)
         self._waiting_key = False
         self._stat_at = 0.0
+        self._logged_decrypt = False
 
     @property
     def dropped(self) -> int:
@@ -327,7 +332,7 @@ class FrameStream:
     def _decrypt_in_ip(self, encrypted: Encrypted) -> Optional[List[bytes]]:
         try:
             return decrypt_on_fpga(encrypted.key, encrypted.messages, encrypted.replies, self._channel, self._stats,
-                                   encrypted.wire)
+                                   encrypted.wire, encrypted.decrypted)
         except framing.TagMismatch:
             return None
 
@@ -374,6 +379,14 @@ class FrameStream:
         if run_log.active() is None:
             return
         stats, frame = self._stats, encrypted.frame
+        first = stats.frames == 1
+        label = f"{stats.frames}/"
+        tagcheck.log_encrypt(f"khung {stats.frames} mã hoá", encrypted.key, encrypted.messages, encrypted.replies,
+                             label, header=first)
+        if encrypted.decrypted:
+            tagcheck.log_decrypt(f"khung {stats.frames} giải mã", [reply.tag for reply in encrypted.replies],
+                                 encrypted.decrypted, label, header=not self._logged_decrypt)
+            self._logged_decrypt = True
         link_s = max(encrypted.link_ms / 1e3, 1e-9)
         run_log.frame({
             "frame": stats.frames, "type": "I" if frame.key_frame else "P",
@@ -471,6 +484,8 @@ def run(args, secrets, channel, report: console.Report) -> int:
     quality = f"CRF {codec.crf_of(args.quality)}" if wanted == "h264" else f"q{args.quality}"
     report.field("Khung", f"{args.size[0]}x{args.size[1]}, {wanted.upper()} chất lượng {args.quality} ({quality})")
     report.field("IV đầu", secrets.iv.hex())
+    if getattr(args, "mono", False):
+        report.field("Chế độ", "--mono, key, IV và AAD cố định", "dim")
     if not args.no_window:
         report.line("Nhấn q, Esc hoặc nút X trên cửa sổ để dừng.", "dim")
 

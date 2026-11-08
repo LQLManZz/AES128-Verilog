@@ -67,3 +67,73 @@
   - Camera mặc định H.264 chất lượng 70 (CRF 23): ít byte hơn JPEG 5–9 lần trên clip thử; chưa đo trên kit.
   - Log ghi key ở dạng rõ theo yêu cầu; `logs/` không vào git.
   - 332 test pytest đạt.
+
+---
+
+## Update Entry: 2026-11-03 (đợt 2) — Console ảnh, kích thước gốc, log đủ tag, `--mono`
+- **Date:** 2026-11-03
+- **Changed Files:**
+  - `realtime_env/host/console.py` (ảnh trong console giữ tỉ lệ và kích thước gốc, thu nhỏ mượt trên 1024 px)
+  - `realtime_env/host/image_io.py` (`load_image(size=None)` giữ kích thước gốc)
+  - `realtime_env/host/cli.py` (`image --size` mặc định là kích thước gốc; console ảnh không in SHA-256, bảng tag, VERIFY, cảnh báo IV, dòng kết luận; log ghi đủ tag; đường dẫn ngắn; cờ `--mono`)
+  - `realtime_env/host/run_log.py` (`table()`, dòng `TAG`)
+  - `realtime_env/host/menu.py` (`Kích thước WxH (gốc): `, `--mono` cho Img)
+  - `realtime_env/tests/test_mono.py` (Created), `test_console.py`, `test_cli.py`, `test_menu.py`
+  - `realtime_env/docs/console_image_mono.png` (Created), `realtime_env/README.md`, `realtime_env/docs/menu_redesign_plan.md`
+- **Reason:** Ảnh trong console trông kém vì bị thu về 256 px bằng điểm gần nhất, không phải do nén. Người dùng muốn console ảnh gọn, log đầy đủ, và một chế độ key/IV/AAD cố định cho demo.
+- **Impact Summary:**
+  - Dữ liệu ảnh vẫn là raw pixel, không mất dữ liệu.
+  - `--mono` lặp IV giữa các ảnh và các lần chạy: chỉ dùng cho demo.
+  - 343 test pytest đạt.
+
+---
+
+## Update Entry: 2026-11-03 (đợt 3) — Tag đối chiếu trong log, `--mono` mặc định cho menu
+- **Date:** 2026-11-03
+- **Changed Files:**
+  - `realtime_env/host/tagcheck.py` (Created: dòng `TAG` với tag IP, tag tham chiếu và `KHỚP`/`LỆCH`)
+  - `realtime_env/host/cli.py` (raw, image, raw file ghi tag đối chiếu; `--mono` cho raw, image, camera; menu chạy `--mono` mặc định; `--no-mono`)
+  - `realtime_env/host/camera.py` (tag đối chiếu từng chunk của từng khung, cả khi FPGA giải mã)
+  - `realtime_env/host/selftest.py` (tag IP cạnh tag NIST trong log)
+  - `realtime_env/host/menu.py` (key, IV hỏi một lần cho mọi chế độ khi `--mono`)
+  - `realtime_env/host/run_log.py`, `realtime_env/tests/test_tagcheck.py` (Created), `test_mono.py`, `test_menu.py`
+  - `realtime_env/README.md`, `realtime_env/docs/menu_redesign_plan.md`
+- **Reason:** PASS/FAIL không đủ để đánh giá; người dùng cần thấy tag nào được so với tag nào. Menu demo dùng cùng key, IV cho mọi chế độ.
+- **Impact Summary:**
+  - Tag tham chiếu khi mã hoá do software model tính lại, nên log so phần cứng với NIST SP 800-38D qua pycryptodome.
+  - Camera ghi mỗi chunk một dòng: khoảng 600 dòng/giây với H.264 ở 30 fps.
+  - `--mono` lặp IV giữa các lần chạy: chỉ dùng cho demo. 351 test pytest đạt.
+
+---
+
+## Update Entry: 2026-11-03 (đợt 4) — Ảnh vỡ khi chạy Img qua UART 12 Mbaud, AAD trong `--mono`
+- **Date:** 2026-11-03
+- **Changed Files:**
+  - `realtime_env/host/links.py` (`stream()`: cửa sổ trượt cho UART, phản hồi chưa đọc không quá `UART_RX_BUDGET` = 1 900 byte)
+  - `realtime_env/host/framing.py` (`messages()`: tách stream sau mỗi START)
+  - `realtime_env/host/menu.py` (`--mono` hỏi cả AAD ở vòng đầu, các vòng sau dùng lại)
+  - `realtime_env/tests/test_send.py`, `test_mono.py`, `test_menu.py`
+  - `realtime_env/README.md`, `realtime_env/INSTRUCTIONS.md`
+- **Reason:** Chạy Img trên kit thỉnh thoảng hỏng giữa chừng với `expected AUTH_TAG, received UNKNOWN`. Ghi byte thô cho thấy mỗi lần hỏng mất 1–2 KB liền, thường ngay sau byte thứ 2048 của một burst, và Windows báo `CE_OVERRUN`: bộ đệm RX 2 KB của FT4232HL tràn vì host để 8,4 KB phản hồi chờ đọc mà `UART_D` không có flow control. Người dùng muốn nhập AAD một lần ở chế độ mono.
+- **Impact Summary:**
+  - Trên kit, ảnh 512×512 qua `uart12m`: burst 32 message lỗi 16/40 lần, `stream()` lỗi 0/60 lần, cùng 0,78 MB/s. Burst 7 message không trượt cũng hết lỗi nhưng chỉ còn 0,48 MB/s.
+  - `spi40`, `spi30` và `--sim` giữ cách gửi cũ.
+  - 357 test pytest đạt.
+
+---
+
+## Update Entry: 2026-11-03 (đợt 5) — Window ba khung cho chế độ Img
+- **Date:** 2026-11-03
+- **Changed Files:**
+  - `realtime_env/host/image_view.py` (Created: window ảnh gốc, ảnh mã, ảnh giải mã, đúng từng pixel)
+  - `realtime_env/host/cli.py` (`image` mở window sau khi đóng đường truyền, `--no-window`)
+  - `realtime_env/host/console.py` (bỏ ảnh in trong terminal)
+  - `realtime_env/tests/test_image_view.py` (Created), `realtime_env/README.md`
+- **Reason:** Ảnh preview trong terminal mờ vì luôn bị thu về 28×28 điểm, dù `preview.png` giống hệt ảnh gốc. Người dùng muốn xem ba ảnh trong window như chế độ camera.
+- **Impact Summary:**
+  - Window chỉ mở khi stdout là terminal, nên pytest và pipe không bị chặn.
+  - Viền kết quả nằm ngoài ảnh, không che pixel nào.
+  - Bỏ ảnh 28 cột in trong terminal (`console.py`): terminal chỉ còn chữ, ảnh xem trong window. `console_<link>.png` vẫn giữ ảnh đúng kích thước.
+  - Chỉ chạy test liên quan: `test_image_view.py`, `test_menu.py`, `test_mono.py`, 40 test đạt. Chưa chạy toàn bộ test theo yêu cầu.
+
+

@@ -29,6 +29,7 @@ class FakeSerial:
         self.answered = 0
         self.incoming = b""
         self.writes = []
+        self.peak = 0  # Most bytes ever waiting to be read, as the FT4232HL buffer would hold them
 
     def write(self, data):
         written = parse_packets(data)
@@ -38,6 +39,7 @@ class FakeSerial:
         for packet in responses[self.answered:]:
             self.incoming += self.transform(build_packet(*packet))
         self.answered = len(responses)
+        self.peak = max(self.peak, len(self.incoming))
 
     def flush(self):
         pass
@@ -110,6 +112,37 @@ def test_burst_writes_a_whole_window_at_once():
     assert links.transfer(make_client(serial), packets, window=4) == gcm_model.simulate(packets)
     assert len(serial.writes) == 2
     assert all(unread == 0 for _, unread in serial.writes)  # Every window is read before the next
+
+
+def test_uart_stream_returns_what_the_simulator_returns():
+    packets = tx_packets(160, 160)  # 107 messages
+    assert links.stream(make_client(FakeSerial()), packets) == gcm_model.simulate(packets)
+
+
+def test_uart_stream_never_leaves_more_replies_unread_than_the_ftdi_buffer():
+    serial = FakeSerial()
+    links.stream(make_client(serial), tx_packets(160, 160))
+    assert 0 < serial.peak <= links.UART_RX_BUDGET < 2048
+
+
+def test_uart_stream_sends_the_next_message_before_the_line_runs_dry():
+    serial = FakeSerial()
+    links.stream(make_client(serial), tx_packets(160, 160))
+    assert sum(unread > 0 for _, unread in serial.writes) > 90  # Topped up while replies are still coming
+
+
+def test_uart_stream_keeps_window_one_stop_and_wait():
+    serial = FakeSerial()
+    links.stream(make_client(serial), tx_packets(), window=1)
+    assert all(count == 1 and unread == 0 for count, unread in serial.writes)
+
+
+def test_uart_stream_names_the_chunk_and_reports_progress():
+    seen = []
+    links.stream(make_client(FakeSerial()), tx_packets(), seen.append)
+    assert seen == [1, 2, 3, 4, 5, 6, 7]
+    with pytest.raises(TimeoutError, match="Chunk 0, LOAD_KEY"):
+        links.stream(make_client(FakeSerial(lambda packet: b"")), tx_packets())
 
 
 def test_decrypt_with_a_wrong_tag_comes_back_without_data():

@@ -15,8 +15,8 @@ _FONT_SIZE = 16
 _LINE_HEIGHT = 20
 _MARGIN = 16
 _SECTION_WIDTH = 78
-_TERMINAL_PICTURE_WIDTH = 28
-_PICTURE_SIZE = 256
+_PICTURE_MIN = 256   # Smaller pictures are enlarged by a whole factor, so each pixel stays a crisp square
+_PICTURE_MAX = 1024  # Larger ones are reduced smoothly, or the console picture grows past any screen
 _BACKGROUND = (12, 12, 12)
 _STYLES = {
     "": (204, 204, 204),
@@ -36,6 +36,17 @@ def grouped(data: bytes) -> str:
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
+
+
+def display_size(size: Tuple[int, int]) -> Tuple[Tuple[int, int], Image.Resampling]:
+    """The size a picture is drawn at in the console picture, keeping its shape, and how to get there."""
+    width, height = size
+    longest = max(width, height, 1)
+    if longest > _PICTURE_MAX:
+        scale = _PICTURE_MAX / longest
+        return (max(round(width * scale), 1), max(round(height * scale), 1)), Image.Resampling.LANCZOS
+    factor = max(_PICTURE_MIN // longest, 1)
+    return (width * factor, height * factor), Image.Resampling.NEAREST
 
 
 def pick_chunks(count: int, show: int, keep: Set[int]) -> List[Optional[int]]:
@@ -84,53 +95,41 @@ class Report:
                 self.line(f" {text}", style)
 
     def pictures(self, named: Sequence[Tuple[str, Path]]) -> None:
+        """Kept for save_png() only: the terminal shows no pictures, the image window does."""
         loaded = []
         for label, path in named:
             with Image.open(path) as image:
                 loaded.append((label, image.convert("RGB")))
         self.items.append(("pictures", loaded, ""))
-        if self._colors:
-            self._print_pictures(loaded)
-
-    def _print_pictures(self, loaded: Sequence[Tuple[str, Image.Image]]) -> None:
-        print(" " + "  ".join(f"{label:<{_TERMINAL_PICTURE_WIDTH}}" for label, _ in loaded))
-        size = (_TERMINAL_PICTURE_WIDTH, _TERMINAL_PICTURE_WIDTH // 2 * 2)
-        small = [image.resize(size, Image.Resampling.BILINEAR) for _, image in loaded]
-        for row in range(0, size[1], 2):
-            cells = []
-            for image in small:
-                for column in range(size[0]):
-                    top = image.getpixel((column, row))
-                    bottom = image.getpixel((column, row + 1))
-                    cells.append("\x1b[38;2;{};{};{}m\x1b[48;2;{};{};{}m▀".format(*top, *bottom))
-                cells.append("\x1b[0m  ")
-            print(" " + "".join(cells))
 
     def save_png(self, path: Path) -> None:
         font = _load_font()
         cell = font.getlength("M")
         widest = max((len(item) for kind, item, _ in self.items if kind == "text"), default=0)
-        strips = [item for kind, item, _ in self.items if kind == "pictures"]
-        strip_width = max((len(strip) * (_PICTURE_SIZE + _MARGIN) for strip in strips), default=0)
-        height = _MARGIN * 2
-        for kind, item, _ in self.items:
-            height += _LINE_HEIGHT if kind == "text" else _PICTURE_SIZE + _LINE_HEIGHT * 2
+        strips = [[(label, image, *display_size(image.size)) for label, image in item]
+                  for kind, item, _ in self.items if kind == "pictures"]
+        strip_width = max((sum(max(shown[0], int(font.getlength(label))) + _MARGIN for label, _, shown, _ in strip)
+                           for strip in strips), default=0)
+        height = _MARGIN * 2 + sum(_LINE_HEIGHT for kind, _, _ in self.items if kind == "text")
+        height += sum(max(shown[1] for _, _, shown, _ in strip) + _LINE_HEIGHT * 2 for strip in strips)
 
         canvas = Image.new("RGB", (int(max(widest * cell, strip_width)) + _MARGIN * 2, height), _BACKGROUND)
         draw = ImageDraw.Draw(canvas)
         top = _MARGIN
+        pending = iter(strips)
         for kind, item, style in self.items:
             if kind == "text":
                 draw.text((_MARGIN, top), item, font=font, fill=_STYLES[style])
                 top += _LINE_HEIGHT
                 continue
+            strip = next(pending)
             left = _MARGIN
-            for label, image in item:
+            for label, image, shown, resample in strip:
                 draw.text((left, top), label, font=font, fill=_STYLES["dim"])
-                scaled = image.resize((_PICTURE_SIZE, _PICTURE_SIZE), Image.Resampling.NEAREST)
+                scaled = image if shown == image.size else image.resize(shown, resample)
                 canvas.paste(scaled, (left, top + _LINE_HEIGHT))
-                left += _PICTURE_SIZE + _MARGIN
-            top += _PICTURE_SIZE + _LINE_HEIGHT * 2
+                left += max(shown[0], int(font.getlength(label))) + _MARGIN
+            top += max(shown[1] for _, _, shown, _ in strip) + _LINE_HEIGHT * 2
         canvas.save(path)
 
 

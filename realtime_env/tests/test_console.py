@@ -1,5 +1,7 @@
 """The step-by-step console report and the channels behind each --link."""
 
+import os
+
 import pytest
 from PIL import Image
 
@@ -44,16 +46,30 @@ def test_every_step_is_shown_with_its_values(input_dir, tmp_path, capsys):
     assert "00112233 44556677" in text          # KEY
     assert "feedface deadbeef" in text          # AAD
     assert "cafebabe facedbad" in text          # IV
-    assert "TAG-REF" in text and "PASS" in text
     assert "software model" in text
 
 
-def test_tags_are_printed_in_full(input_dir, tmp_path, capsys):
+def test_the_image_console_leaves_tables_hashes_and_the_verdict_to_the_log(input_dir, tmp_path, capsys):
     assert model(input_dir, tmp_path) == 0
     text = capsys.readouterr().out
+    for hidden in ("TAG-REF", "VERIFY", "sha256", "round trip OK", "chỉ dùng một lần"):
+        assert hidden not in text
+    assert "cipher.png" in text
+
+
+def test_paths_inside_realtime_env_are_printed_short():
+    from host.cli import APP_ROOT, short_path
+    assert short_path(APP_ROOT / "output" / "boat.png" / "cipher.png") == os.path.join("output", "boat.png", "cipher.png")
+
+
+def test_the_log_holds_every_tag_unshortened(input_dir, tmp_path, logs_in_tmp):
+    assert model(input_dir, tmp_path, "--show-chunks", "1") == 0
+    log = next(logs_in_tmp.glob("*_image_*.log")).read_text(encoding="utf-8")
     rx = packet_file.read_stream(tmp_path / "output" / "sample.png" / "rx.bin")
-    tag = next(payload for cmd, payload in rx if cmd == 0x91)
-    assert text.count(tag.hex()) >= 3           # SEND, and both DECRYPT columns
+    tags = [payload.hex() for cmd, payload in rx if cmd == 0x91]
+    assert len(tags) > 3 and all(log.count(tag) >= 3 for tag in tags)  # ENCRYPT, and both VERIFY columns
+    assert "…" not in log and f"EVENT   verify   {len(tags)}/{len(tags)} PASS" in log
+    assert "sha256" in log and "round trip OK" in log
 
 
 def test_run_saves_the_console_as_a_picture(input_dir, tmp_path):
@@ -62,9 +78,18 @@ def test_run_saves_the_console_as_a_picture(input_dir, tmp_path):
         assert picture.width > 600 and picture.height > 400
 
 
-def test_show_chunks_limits_the_table(input_dir, tmp_path, capsys):
-    assert model(input_dir, tmp_path, "--show-chunks", "1") == 0
+def test_show_chunks_limits_the_table_of_a_raw_file(tmp_path, capsys):
+    data = tmp_path / "data.bin"
+    data.write_bytes(bytes(range(256)) * 20)
+    assert main(["--advanced", "raw", "--file", str(data), "--output-dir", str(tmp_path / "output"), "--sim", "model",
+                 "--key", KEY, "--iv", IV, "--show-chunks", "1"]) == 0
     assert "…" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("size, shown", [((32, 24), (256, 192)), ((512, 512), (512, 512)), ((2048, 1024), (1024, 512)),
+                                         ((300, 200), (300, 200))])
+def test_pictures_keep_their_shape_and_their_own_size(size, shown):
+    assert console.display_size(size)[0] == shown
 
 
 def test_tampered_chunk_fails_inside_the_ip(input_dir, tmp_path, capsys):

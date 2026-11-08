@@ -3,7 +3,7 @@
 import math
 from array import array
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 from PIL import Image, ImageChops, ImageOps
 
@@ -46,13 +46,15 @@ def _to_8_bit(img: Image.Image, gray: bool) -> Image.Image:
     return img.convert(mode)
 
 
-def load_image(path: Path, size: Tuple[int, int], fit: str = "crop", gray: bool = False) -> Image.Image:
-    """Reads an image file and returns it at 8 bits per channel and exactly `size`.
+def load_image(path: Path, size: Optional[Tuple[int, int]], fit: str = "crop", gray: bool = False) -> Image.Image:
+    """Reads an image file and returns it at 8 bits per channel, at `size` or, with None, its own size.
 
     A gray file stays one channel and a color file becomes RGB, unless `gray` forces one channel.
     """
     with Image.open(path) as img:
         converted = _to_8_bit(ImageOps.exif_transpose(img), gray)
+    if size is None or size == converted.size:
+        return converted
     if fit == "crop":
         return ImageOps.fit(converted, size, Image.Resampling.LANCZOS)
     return ImageOps.pad(converted, size, Image.Resampling.LANCZOS, color=0)

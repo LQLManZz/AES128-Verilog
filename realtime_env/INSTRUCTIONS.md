@@ -178,6 +178,8 @@ Windows hiện kit thành ba cổng `FlashPro5 Port`. Kênh D là cổng có USB
 
 `UART_D` không có RTS/CTS, nên không có flow control phần cứng. Giữ `--window` mặc định: gửi 124 message một lượt đã làm tràn FIFO và IP trả `ERR_UNKNOWN_CMD`.
 
+FT4232HL chỉ đệm 2 KB mỗi kênh. Khi driver USB của Windows chậm đọc hơn khoảng 1,7 ms, phần phản hồi vượt 2 KB bị mất và Windows báo `CE_OVERRUN`. Trước ngày 03/11/2026 host gửi 32 message rồi mới đọc, tức để khoảng 8,4 KB phản hồi chờ: ảnh 512×512 lệch khung ở 16 trên 40 lần chạy, lỗi dạng `expected AUTH_TAG, received UNKNOWN`. Nay `links.stream()` gửi message kế tiếp ngay khi đọc xong một message và giữ phần phản hồi chưa đọc dưới `UART_RX_BUDGET` = 1 900 byte, khoảng 7 message. Đo trên kit: 0 lỗi trong 60 lần, tốc độ vẫn 0,78 MB/s.
+
 **`uart2m`**, cần adapter USB-UART ngoài:
 
 | Tín hiệu | J6 | Chân FPGA | Adapter |

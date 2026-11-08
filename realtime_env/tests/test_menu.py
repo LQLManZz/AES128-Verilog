@@ -111,10 +111,10 @@ def test_advanced_offers_rtl_except_for_the_camera(capsys):
 
 
 def test_no_arguments_opens_the_menu_and_runs_the_command(monkeypatch, tmp_path, capsys):
-    replies = answers("3", "2", "00" * 16, "", KEY, IV, "", "", "0")
+    replies = answers("3", "2", "00" * 16, "", KEY, IV, "", "", "0")  # --mono by default, AAD left empty
     monkeypatch.setattr("builtins.input", replies)
     monkeypatch.setattr(menu, "find_kit_port", lambda: None)
-    monkeypatch.setattr(menu.run_menu, "__defaults__", (False, lambda: None))
+    monkeypatch.setattr(menu.run_menu, "__defaults__", (False, lambda: None, False))
     monkeypatch.chdir(tmp_path)
     assert main([]) == 0
     assert "0388dace 60b6a392" in capsys.readouterr().out

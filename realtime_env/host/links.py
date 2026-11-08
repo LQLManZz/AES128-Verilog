@@ -7,7 +7,7 @@ from typing import Callable, List, Optional
 from . import framing, gcm_model, run_log
 from .packet_file import Packet
 from .protocol import (
-    BURST_MESSAGES, CMD_ACKS, CMD_NAMES, CMD_START_DECRYPT, CMD_START_ENCRYPT, RESP_AUTH_TAG,
+    BURST_MESSAGES, CMD_ACKS, CMD_NAMES, CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BYTES, RESP_AUTH_TAG,
     RESP_CIPHERTEXT, RESP_NAMES, RESP_VERIFY_RESULT, build_packet,
 )
 
@@ -16,6 +16,11 @@ _DECRYPT_RESPONSES = (RESP_CIPHERTEXT, RESP_AUTH_TAG, RESP_VERIFY_RESULT)
 _REJECTED_RESPONSES = (RESP_AUTH_TAG, RESP_VERIFY_RESULT)  # The IP withheld the plaintext
 _RX_BUFFER_BYTES = 1 << 16  # Must hold a whole window of replies while the host is still writing
 PACED_WINDOW = 1024         # About 280 KB of replies, well inside the 1 MB socket buffer of esp_link
+# The FT4232HL holds 2 KB per channel and has no flow control towards the FPGA: whatever the USB driver
+# has not fetched beyond that is lost (CE_OVERRUN). Measured on the kit: a 32-message burst lost 1-2 KB
+# in 16 of 40 runs of a 512x512 image, this budget in none of 60, at the same speed
+UART_RX_BUDGET = 1900
+_START_REPLY_BYTES = 2 + MAX_DATA_BYTES + 2 + 16 + 2 + 1  # CIPHERTEXT, AUTH_TAG and VERIFY_RESULT at most
 MAX_REPORTED_DIFFERENCES = 5
 
 
@@ -122,6 +127,36 @@ def transfer(client, packets: List[Packet], on_chunk: Optional[Callable[[int], N
         replies = read_replies(client.receive_packet, group, chunk, on_chunk)
         chunk += sum(cmd in (CMD_START_ENCRYPT, CMD_START_DECRYPT) for cmd, _ in group)
         responses += replies
+    return responses
+
+
+def reply_bytes(packets: List[Packet]) -> int:
+    """Most bytes the IP can answer to these packets."""
+    return sum(2 if cmd in CMD_ACKS else _START_REPLY_BYTES for cmd, _ in packets)
+
+
+def stream(client, packets: List[Packet], on_chunk: Optional[Callable[[int], None]] = None,
+           window: int = BURST_MESSAGES, budget: int = UART_RX_BUDGET) -> List[Packet]:
+    """Like transfer(), but sends the next message as soon as one is answered, for the UART of the kit.
+
+    At most `window` messages and `budget` bytes of replies are ever unread, so the FT4232HL never
+    has to hold more than its buffer while the USB driver is late, and the line still never runs dry.
+    """
+    units = [[packet] for packet in packets] if window == 1 else list(framing.messages(packets))
+    responses = []
+    sent = unread = chunk = 0
+    for index, unit in enumerate(units):
+        burst = []
+        while sent < len(units) and (sent == index or (sent - index < window
+                                                       and unread + reply_bytes(units[sent]) <= budget)):
+            burst += units[sent]
+            unread += reply_bytes(units[sent])
+            sent += 1
+        if burst:
+            client.send_stream(b"".join(build_packet(cmd, payload) for cmd, payload in burst))
+        responses += read_replies(client.receive_packet, unit, chunk, on_chunk)
+        unread -= reply_bytes(unit)
+        chunk += sum(cmd in (CMD_START_ENCRYPT, CMD_START_DECRYPT) for cmd, _ in unit)
     return responses
 
 
@@ -241,7 +276,8 @@ def open_channel(link: str, sim: Optional[str], options: Options, key: bytes):
 
     if preset.transport == "uart":
         client = open_client(key, options.port, preset.baud, options.timeout)
-        return HardwareChannel(f"{preset.label}, {client.port}", client, play)
+        return HardwareChannel(f"{preset.label}, {client.port}", client,
+                               lambda client, packets, on_chunk: stream(client, packets, on_chunk, window))
     if preset.transport == "esp":
         from . import esp_link
         client = esp_link.EspBridge(options.esp_host, timeout=options.timeout, paced=options.paced)

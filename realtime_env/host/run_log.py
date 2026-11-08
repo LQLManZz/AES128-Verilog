@@ -98,6 +98,16 @@ def stat(topic: str, text: str) -> None:
     _write("STAT", topic, text)
 
 
+def table(header: Optional[str], rows: Iterable[str]) -> None:
+    """A table written in full, one TAG line per row. No header when continuing an earlier table."""
+    if _active is None:
+        return
+    if header:
+        _active.write("TAG", "", header)
+    for row in rows:
+        _active.write("TAG", "", row)
+
+
 def console(text: str) -> None:
     if text.strip():
         _write("CONSOLE", "", text)
