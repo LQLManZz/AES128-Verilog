@@ -302,3 +302,17 @@ def test_numbers_are_drawn_with_no_frame_in_the_window(view, stats):
     stats.record(20.0)
     stats.marks[0] = (0.0, 20.0)
     assert view.compose(None, stats, 0).shape == view.canvas.shape
+
+
+def test_a_refused_frame_names_its_reason(view, stats):
+    view.publish(FrameResult(1, bytes(64), None, reason="Phát lại khung cũ"))
+    view.compose(None, stats, 0)
+    assert (third_panel(view) == camera_view._FAIL_PANEL).all(axis=2).mean() > 0.5
+    assert view._failed_reason == "Phát lại khung cũ"
+
+
+def test_labels_replace_the_three_captions():
+    view = View("t", "b", SIZE, "nguồn", labels=("Camera trong nhà", "Đám mây thấy", "App chủ nhà"))
+    first, second, third = view._captions(0)
+    assert first.startswith("Camera trong nhà") and second.startswith("Đám mây thấy")
+    assert third.startswith("App chủ nhà")

@@ -1,5 +1,6 @@
 """Runs the camera loop on a short video file against the software model."""
 
+import dataclasses
 import time
 
 import pytest
@@ -302,3 +303,70 @@ def test_no_frame_in_the_window_gives_no_delay(clock):
     stats.record(20.0)
     clock[0] += 10.0
     assert stats.recent(3.0) == (0.0, None, 0.0)
+
+
+def process_hooked(video, tap=None, accept=None):
+    class Args:
+        size, quality, frames, buffer_frames, fpga_decrypt, tamper_every = SIZE, 50, 0, 0, True, 0
+
+    class Secrets:
+        key, iv, aad = KEY, IV, AAD
+
+    results, stats = [], camera.Stats()
+    source = camera.open_source(str(video), 0)
+    stream = camera.process_frames(Args, Secrets, links.ModelChannel(), source, stats, results.append,
+                                   tap=tap, accept=accept)
+    source.close()
+    return results, stats, stream
+
+
+def test_a_forged_frame_from_the_tap_is_refused_by_the_ip(video):
+    def tap(encrypted):
+        forged = dataclasses.replace(encrypted, attack="Khung giả",
+                                     replies=[reply._replace(tag=bytes(16)) for reply in encrypted.replies])
+        return [forged, encrypted]
+
+    results, stats, _ = process_hooked(video, tap=tap)
+    forged = [result for result in results if result.reason == "Khung giả"]
+    assert len(forged) == 6 and all(result.plain is None for result in forged)
+    assert stats.failed == 6 and stats.frames == 12
+
+
+def test_a_replayed_frame_passes_the_tag_but_is_refused_by_accept(video):
+    seen = []
+
+    def tap(encrypted):
+        seen.append(encrypted)
+        return [encrypted] + ([dataclasses.replace(seen[0], attack="Phát lại khung cũ")] if len(seen) == 3 else [])
+
+    newest = [0]
+
+    def accept(encrypted):
+        counter = int.from_bytes(encrypted.messages[0].iv[8:], "big")
+        if counter <= newest[0]:
+            return "Phát lại khung cũ"
+        newest[0] = counter
+        return None
+
+    results, stats, _ = process_hooked(video, tap=tap, accept=accept)
+    assert stats.refused == 1 and stats.failed == 0 and stats.frames == 6
+    assert [result.reason for result in results if result.plain is None] == ["Phát lại khung cũ"]
+
+
+def test_next_iv_follows_the_chunks_sent(video):
+    _, _, stream = process_hooked(video)
+    assert stream.next_iv[:8] == IV[:8]
+    assert int.from_bytes(stream.next_iv[8:], "big") > int.from_bytes(IV[8:], "big") + 5
+
+
+def test_a_copy_from_the_tap_keeps_its_own_wire_and_decrypted_lists(video):
+    originals = []
+
+    def tap(encrypted):
+        originals.append(encrypted)
+        forged = dataclasses.replace(encrypted, attack="Khung giả",
+                                     replies=[reply._replace(tag=bytes(16)) for reply in encrypted.replies])
+        return [forged, encrypted]
+
+    process_hooked(video, tap=tap)
+    assert originals and all(len(original.decrypted) == len(original.replies) for original in originals)

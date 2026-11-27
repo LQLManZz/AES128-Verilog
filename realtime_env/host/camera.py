@@ -158,6 +158,7 @@ class Stats:
     failed: int = 0
     dropped: int = 0
     waiting: int = 0  # Frames that passed their tag but came while the decoder waited for a key frame
+    refused: int = 0  # Frames that passed their tag but `accept` refused, such as a replay
     marks: List[Tuple[float, float, int]] = field(default_factory=list)  # (finished, ms, tx bytes). Only ever appended, so the window reads it unlocked
     display_delay_s: Optional[float] = None  # Set by the window: how far the shown frame lags the camera
 
@@ -250,6 +251,7 @@ class Encrypted:
     link_ms: float = 0.0
     wire: List[int] = field(default_factory=lambda: [0, 0])  # Bytes sent and received for this frame
     decrypted: List[framing.Reply] = field(default_factory=list)  # The IP's answers when it decrypted the frame
+    attack: str = ""  # Set by the tap: the label the window shows when this frame is an attack
 
 
 class FrameStream:
@@ -260,9 +262,13 @@ class FrameStream:
     queue; H.264 frames depend on each other, so there the queue waits and the camera drops instead.
     """
 
-    def __init__(self, args, secrets, channel, source, stats: Stats, publish: Callable[[FrameResult], None]):
+    def __init__(self, args, secrets, channel, source, stats: Stats, publish: Callable[[FrameResult], None],
+                 tap: Optional[Callable[[Encrypted], List[Encrypted]]] = None,
+                 accept: Optional[Callable[[Encrypted], Optional[str]]] = None):
         self._args, self._secrets, self._channel = args, secrets, channel
         self._source, self._stats, self._publish = source, stats, publish
+        self._tap, self._accept = tap, accept  # Hooks: the tap may replace a frame by others, accept refuses one
+        self.next_iv = secrets.iv  # The IV of the next frame to be sent
         self.encoder, self._decoder, self.codec_note = codec.open_codec(
             getattr(args, "codec", "jpeg"), args.size, args.quality, getattr(source, "fps", 0) or 30)
         self.preroll = getattr(args, "buffer_frames", BUFFER_FRAMES) if source.live else 0
@@ -296,7 +302,6 @@ class FrameStream:
 
     def _link_stage(self) -> None:
         args, secrets = self._args, self._secrets
-        iv = secrets.iv
         sent = 0
         if self.preroll:
             run_log.event("buffer", f"chờ đủ {self.preroll} khung")
@@ -309,23 +314,26 @@ class FrameStream:
             frame = self._outgoing.get()
             if frame is None:
                 break
-            packets = framing.build_tx(frame.data, secrets.key, iv, secrets.aad)  # Here, so a dropped frame uses no IV
+            packets = framing.build_tx(frame.data, secrets.key, self.next_iv, secrets.aad)  # Here, so a dropped frame uses no IV
             key, messages = framing.split_tx(packets)
             started = time.perf_counter()
             responses = self._channel.exchange(packets, "camera").responses
             link_ms = (time.perf_counter() - started) * 1e3
             wire = [framing.wire_bytes(packets), framing.wire_bytes(responses)]
             self._stats.wire_bytes += wire[0] + wire[1]
-            iv = framing.advance_iv(iv, len(messages))  # Stays unique across frames
+            self.next_iv = framing.advance_iv(self.next_iv, len(messages))  # Stays unique across frames
             sent += 1
             if args.tamper_every and sent % args.tamper_every == 0:
                 responses = framing.flip_ciphertext(responses, 0)
             encrypted = Encrypted(frame, key, messages, framing.split_rx(responses), link_ms=link_ms, wire=wire)
-            if args.fpga_decrypt:  # On this thread: the link takes one exchange at a time
-                started = time.perf_counter()
-                encrypted.chunks = self._decrypt_in_ip(encrypted)
-                encrypted.link_ms += (time.perf_counter() - started) * 1e3
-            self._returned.put(encrypted)
+            for item in (self._tap(encrypted) if self._tap else [encrypted]):
+                if item is not encrypted:  # A copy made by the tap must not share the original's counters
+                    item.wire, item.decrypted = [0, 0], []
+                if args.fpga_decrypt:  # On this thread: the link takes one exchange at a time
+                    started = time.perf_counter()
+                    item.chunks = self._decrypt_in_ip(item)
+                    item.link_ms += (time.perf_counter() - started) * 1e3
+                self._returned.put(item)
         self._outgoing.abort()
         self._returned.close()
 
@@ -347,6 +355,13 @@ class FrameStream:
             cipher = framing.join_chunks(layout, [reply.data for reply in encrypted.replies])
             restored = self._restore(encrypted, layout)
             picture, decode_ms, tag = None, 0.0, "PASS"
+            refusal = self._accept(encrypted) if self._accept and restored is not None else None
+            if refusal:
+                stats.refused += 1
+                run_log.event("refused", refusal)
+                self._publish(FrameResult(stats.frames, cipher, None, frame.captured_at, None, frame.key_frame,
+                                          reason=refusal))
+                continue
             if restored is None:
                 tag = "FAIL"
                 stats.failed += 1
@@ -370,7 +385,8 @@ class FrameStream:
             stats.frame_bytes += len(frame.data)
             self._log_frame(encrypted, layout, tag, decode_ms, latency_ms)
             self._publish(FrameResult(stats.frames, cipher, restored, frame.captured_at, picture, frame.key_frame,
-                                      waiting=restored is not None and picture is None))
+                                      waiting=restored is not None and picture is None,
+                                      reason=encrypted.attack if restored is None else ""))
         stats.dropped = self.dropped
         stats.ended = time.perf_counter()
 
@@ -434,9 +450,11 @@ class FrameStream:
             raise self._stages.failure
 
 
-def process_frames(args, secrets, channel, source, stats: Stats, publish: Callable[[FrameResult], None]) -> FrameStream:
+def process_frames(args, secrets, channel, source, stats: Stats, publish: Callable[[FrameResult], None],
+                   tap: Optional[Callable[[Encrypted], List[Encrypted]]] = None,
+                   accept: Optional[Callable[[Encrypted], Optional[str]]] = None) -> FrameStream:
     """Sends every frame through the link, with no window."""
-    stream = FrameStream(args, secrets, channel, source, stats, publish)
+    stream = FrameStream(args, secrets, channel, source, stats, publish, tap, accept)
     stream.start()
     while stream.alive():
         time.sleep(_STOP_POLL_S)

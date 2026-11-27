@@ -56,6 +56,7 @@ class FrameResult:
     picture: Optional[np.ndarray] = None  # Decoded by the pipeline; None means decode `plain` as JPEG here
     key_frame: bool = True
     waiting: bool = False  # Tag passed, but H.264 waits for a key frame after an earlier failure
+    reason: str = ""  # Why a frame with no plaintext was blocked, such as an attack label or a replay
 
 
 class Backlog(NamedTuple):
@@ -109,8 +110,10 @@ def cipher_panel(cipher: bytes, size: Tuple[int, int]) -> np.ndarray:
 
 
 class View:
-    def __init__(self, title: str, badge: str, frame_size: Tuple[int, int], source_name: str, period_s: float = 0.0):
+    def __init__(self, title: str, badge: str, frame_size: Tuple[int, int], source_name: str, period_s: float = 0.0,
+                 labels: Optional[Tuple[str, str, str]] = None):
         self._title = title
+        self._labels = labels  # Replaces the start of the three captions
         self._badge = badge
         self._source_name = source_name
         self._panel = (frame_size[0] * _PANEL_HEIGHT // frame_size[1], _PANEL_HEIGHT)
@@ -130,6 +133,7 @@ class View:
         self._last_number = 0
         self._delay_s: Optional[float] = None
         self._failed_number = 0
+        self._failed_reason = ""
         self._failed_until = 0.0
         self._filled = 0
         self._text_at = 0.0
@@ -154,6 +158,7 @@ class View:
             self._cipher_tail += result.cipher
             if result.plain is None:
                 self._failed_number = result.number
+                self._failed_reason = result.reason
                 self._failed_until = now + _FAIL_HOLD_S
                 self._text_at = 0.0  # The numbers must not keep saying PASS beside a failed frame
         del self._cipher_tail[:-_CIPHER_TAIL]
@@ -183,8 +188,10 @@ class View:
             return self._plain, _GOOD if self._shown else _CARD
         panel = np.full((self._panel[1], self._panel[0], 3), _FAIL_PANEL, dtype=np.uint8)
         middle = (self._panel[0] // 2, self._panel[1] // 2)
-        self._write(panel, (middle[0], middle[1] - 22), "TAG FAIL", 34, _TEXT, "mm")
-        detail = "chờ khung I" if self._waiting and now >= self._failed_until else "không xuất plaintext"
+        blocked = self._failed_reason and not (self._waiting and now >= self._failed_until)
+        self._write(panel, (middle[0], middle[1] - 22), "BỊ CHẶN" if blocked else "TAG FAIL", 34, _TEXT, "mm")
+        detail = self._failed_reason if blocked else (
+            "chờ khung I" if self._waiting and now >= self._failed_until else "không xuất plaintext")
         self._write(panel, (middle[0], middle[1] + 20), f"Khung {self._failed_number}: {detail}", 15, _TEXT, "mm")
         return panel, _BAD
 
@@ -193,19 +200,22 @@ class View:
         """Bytes sent to the IP per second, framing included: UART 12 Mbaud tops out at 1.2 MB/s each way."""
         return "Thông lượng", f"{recent.mbps:.2f} MB/s", _TEXT
 
+    def _captions(self, dropped: int) -> Tuple[str, str, str]:
+        size_kb = len(self._shown.cipher) / 1024 if self._shown else 0
+        kind = "" if self._shown is None else (" (I)" if self._shown.key_frame else " (P)")
+        delay = "" if self._delay_s is None else f", trễ {self._delay_s:.2f} s"
+        heads = self._labels or (self._source_name, "Ciphertext", "Sau giải mã")
+        return (f"{heads[0]}, bỏ {dropped} khung", f"{heads[1]}, khung {self._last_number}{kind}, {size_kb:.1f} KB",
+                f"{heads[2]}, khung {self._last_number}{delay}")
+
     def _draw_text(self, stats, dropped: int, backlog: Optional[Backlog]) -> None:
         top = self.canvas[:self._panels_top]
         top[:] = _BACKGROUND
         self._write(top, (_GAP + 4, 9), "AES-GCM realtime", 19)
         self._write(top, (self._width - _GAP - 4, 12), self._title, 15, _MUTED, "ra")
         self._write(top, (_GAP + 190, 12), self._badge, 15, _WARN)
-        size_kb = len(self._shown.cipher) / 1024 if self._shown else 0
-        kind = "" if self._shown is None else (" (I)" if self._shown.key_frame else " (P)")
-        delay = "" if self._delay_s is None else f", trễ {self._delay_s:.2f} s"
         stats.display_delay_s = self._delay_s
-        captions = (f"{self._source_name}, bỏ {dropped} khung", f"Ciphertext, khung {self._last_number}{kind}, {size_kb:.1f} KB",
-                    f"Sau giải mã, khung {self._last_number}{delay}")
-        for index, caption in enumerate(captions):
+        for index, caption in enumerate(self._captions(dropped)):
             self._write(top, (_GAP + index * (self._panel[0] + _GAP), _HEADER_HEIGHT + 3), caption, 15, _MUTED)
 
         bottom = self.canvas[self._metrics_top:]
