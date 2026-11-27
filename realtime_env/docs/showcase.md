@@ -31,7 +31,7 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 |---|---|
 | 1 | Cảnh camera gia đình |
 | 2 | Cảnh công tơ điện |
-| 3 | Cảnh cập nhật firmware (chưa có thì hiện "Sắp có") |
+| 3 | Cảnh cập nhật firmware |
 | 4, 5 | Lưu trữ, cuộc gọi: "Sắp có" (P2) |
 | 0 | Màn tổng kết |
 | T | Màn phụ lục kỹ thuật (bấm lần nữa để đóng) |
@@ -54,7 +54,7 @@ Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh ch�
 | Mở đầu | 30 s | (cửa sổ đang ở cảnh 1) | Chưa bấm gì |
 | Camera | 3 phút | 1, E, F, R, I | P0 |
 | Công tơ | 2–3 phút | 2, C, D, F, R | P0; giả lệnh (I) chỉ nói nếu đã có |
-| Firmware | 1–2 phút | 3, U, F, R, I | Chỉ khi đã có cảnh firmware (P1) |
+| Firmware | 1–2 phút | 3, U, F, R, I | Cảnh P1 |
 | Tổng kết | 30 s | 0 | |
 | Phụ lục | khi hội đồng hỏi | T | Không nằm trong thời lượng |
 
@@ -124,19 +124,19 @@ Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/0
 
 **(Nếu đã có phím I) Bấm I.** "Giả lệnh cắt điện khi không có key": IP bác, đếm vào "Giả lệnh". Chưa có thì bỏ qua, không nhắc.
 
-### 2.4. Cảnh firmware (1–2 phút) (nếu đã có cảnh firmware)
+### 2.4. Cảnh firmware (1–2 phút)
 
-Phím và thông báo ở phần này lấy từ thiết kế §4.3 (cảnh 3), chưa kiểm với code vì cảnh chưa có: kiểm lại khi cảnh xong.
+Phím và thông báo dưới đây đã kiểm với `scene_firmware.py`. Mỗi phím cài chờ vài giây trên kit (cả ảnh đi qua IP, cửa sổ đứng trong lúc đó); thanh tiến trình chỉ nhảy lên 100 % khi xong ở `--sim model`.
 
 **Bấm 3.**
 
 > "Cập nhật firmware là cửa vào của botnet. Bộ Tư pháp Mỹ tháng 3/2026: bốn botnet nhiễm hơn 3 triệu thiết bị, phần lớn là webcam, đầu ghi hình và router [C-7]. Cloudflare ghi nhận DDoS kỷ lục 31,4 Tbps [C-8]. QCVN 135 (nay được QCVN 11:2026/BCA thay từ 01/07/2026) yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật [C-6]."
 
-- Hãng mã hóa ảnh firmware 256 KB thành các chunk 240 B (§4.3); IP giải mã và xác thực từng chunk, thanh tiến trình đếm chunk.
-- **U** cài bản thật 1.2.0 (§4.3): "Được cài".
-- **F** sửa 1 byte: IP chặn ở đúng chunk đó, camera giữ phiên bản cũ.
-- **R** gửi lại gói 1.1.0 hợp lệ (hạ cấp): tag hợp lệ nhưng phiên bản nằm trong AAD đã được xác thực nên host từ chối.
-- **I** firmware giả không có key: IP chặn ở chunk 0.
+- Hãng niêm phong ảnh firmware 256 KB thành 1 093 chunk 240 B bằng thư viện chuẩn; AAD mỗi chunk gồm kiểu máy, phiên bản, số thứ tự chunk và tổng chunk (§4.3). IP mở cả gói trong một lượt; máy chỉ cài khi mọi tag đúng, số thứ tự đủ và liên tục, và phiên bản mới hơn. Thẻ phải của màn hình có thanh tiến trình (số chunk IP đã mở) và phiên bản đang chạy, bắt đầu ở 1.1.0.
+- **U** cài bản thật: "Đã cài 1.2.0".
+- **F** sửa 1 byte ở chunk giữa gói (chunk 546): "IP từ chối chunk 546: giữ 1.1.0"; đếm vào "fw_modified".
+- **R** gửi lại gói 1.1.0 hợp lệ đã bắt lúc mở cảnh (bấm sau U): "Tag hợp lệ nhưng phiên bản cũ hơn: từ chối hạ cấp", vì phiên bản nằm trong AAD đã được xác thực; đếm vào "fw_downgrade".
+- **I** firmware giả không có key (dữ liệu và tag ngẫu nhiên): "IP từ chối firmware giả ở chunk 0"; đếm vào "fw_fake".
 - **Nói thẳng:** key đối xứng dùng chung cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số; IP lo giải mã và kiểm toàn vẹn.
 
 ### 2.5. Tổng kết (30 s)
@@ -249,7 +249,7 @@ Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn
 **"Công tơ thật có dùng AES-GCM không?"**
 - Có: DLMS Security Suite 0 là AES-GCM-128 và phần lớn công tơ đạt chứng nhận DLMS UA hỗ trợ suite này, nguồn 2023 [C-14]. Showcase dùng cùng khung SC `0x30`, mã thiết bị cộng bộ đếm làm IV (§4.1), như system title cộng invocation counter của DLMS.
 
-**"Firmware dùng khóa chung thì sao?"** (§4.3, nếu có cảnh firmware)
+**"Firmware dùng khóa chung thì sao?"** (§4.3)
 - Key đối xứng dùng chung cho cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số.
 
 **"Số trên màn hình là thật hay giả lập?"**
