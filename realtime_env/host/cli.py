@@ -411,13 +411,18 @@ SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", 
 
 def build_showcase(args: argparse.Namespace, channel):
     """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start()."""
-    from .showcase import metrics, scene_camera, scene_meter, shell  # Needs OpenCV, the other modes do not
+    from .showcase import metrics, scene_camera, scene_meter, screens, shell  # Needs OpenCV, the other modes do not
 
     counters = metrics.Counters()  # One set for all scenes, which later tasks give to the scenes that count
     scenes = [shell.Placeholder(*scene) for scene in SHOWCASE_SCENES]
     scenes[0] = scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters)
     scenes[1] = scene_meter.MeterScene(channel, counters)
-    return shell.Shell(scenes, {}, channel.label)
+    size = (shell.WIDTH, shell.SCENE_HEIGHT)
+    source = "kit" if args.sim is None else "giả lập"
+    return shell.Shell(scenes, {
+        "0": lambda: screens.draw_lines("Tổng kết", screens.summary_lines(counters, source), size),
+        "t": lambda: screens.draw_lines("Phụ lục kỹ thuật", screens.appendix_lines(metrics.load_measurements()), size),
+    }, channel.label)
 
 
 def showcase_mode(args: argparse.Namespace) -> int:
