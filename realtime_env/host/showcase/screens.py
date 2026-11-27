@@ -83,7 +83,12 @@ def _m1_lines(m1: list) -> List[str]:
 
 
 def _m2_line(m2: dict) -> str:
-    return f"PC bật AES-NI {m2['aesni_on_MBps']:.0f} MB/s, tắt {m2['aesni_off_MBps']:.0f} MB/s [PC]"
+    on, off = m2["aesni_on_MBps"], m2["aesni_off_MBps"]
+    if off != off:
+        return f"PC bật AES-NI {on:.0f} MB/s, không đo được khi tắt AES-NI [PC]"
+    if not m2.get("aesni_off_effective", True):
+        return f"PC {on:.0f} MB/s, tắt AES-NI không làm chậm ({off:.0f} MB/s) [PC]"
+    return f"PC bật AES-NI {on:.0f} MB/s, tắt {off:.0f} MB/s [PC]"
 
 
 def appendix_lines(measurements: dict) -> List[str]:

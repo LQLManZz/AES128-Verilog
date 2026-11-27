@@ -31,6 +31,19 @@ def test_appendix_lists_m2_when_measured():
     assert "PC bật AES-NI 3500 MB/s, tắt 813 MB/s [PC]" in lines
 
 
+def test_appendix_m2_says_so_when_the_off_rate_is_unavailable():
+    lines = screens.appendix_lines({"m2": {"tool": "pycryptodome", "aesni_on_MBps": 900.4,
+                                           "aesni_off_MBps": float("nan")}})
+    assert "PC bật AES-NI 900 MB/s, không đo được khi tắt AES-NI [PC]" in lines
+    assert not any("nan" in line for line in lines)
+
+
+def test_appendix_m2_does_not_claim_aesni_off_when_the_mask_changed_nothing():
+    lines = screens.appendix_lines({"m2": {"tool": "openssl", "aesni_on_MBps": 3500.4,
+                                           "aesni_off_MBps": 3400.0, "aesni_off_effective": False}})
+    assert "PC 3500 MB/s, tắt AES-NI không làm chậm (3400 MB/s) [PC]" in lines
+
+
 def test_appendix_answers_the_hard_question():
     assert any("14,47 MB/s" in line for line in screens.appendix_lines({}))
 
