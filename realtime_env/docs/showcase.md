@@ -42,7 +42,7 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 | E | Bật hoặc tắt E2EE | không dùng |
 | F | Lật 1 bit khung hiện tại | Sửa chỉ số kế tiếp trên đường truyền |
 | R | Phát lại khung cũ khoảng 5 giây trước | Phát lại lệnh "CẮT ĐIỆN" đã bắt được |
-| I | Chèn khung giả | Giả lệnh cắt điện khi không có key (P1, chưa có trong code) |
+| I | Chèn khung giả | Giả lệnh cắt điện khi không có key: IP từ chối, đếm vào "Giả lệnh" |
 | C, D | không dùng | Gửi lệnh "CẮT ĐIỆN" và "ĐÓNG ĐIỆN" |
 
 Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh chân trang báo "Bật E2EE trước (phím E)" nếu quên. Phím R của camera báo "Chưa có khung cũ để phát lại" nếu bấm trong khoảng 5 giây đầu sau khi bật E2EE. Phím R của công tơ báo "Chưa bắt được lệnh cắt điện nào để phát lại" nếu chưa từng bấm C.
@@ -53,7 +53,7 @@ Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh ch�
 |---|---|---|---|
 | Mở đầu | 30 s | (cửa sổ đang ở cảnh 1) | Chưa bấm gì |
 | Camera | 3 phút | 1, E, F, R, I | P0 |
-| Công tơ | 2–3 phút | 2, C, D, F, R | P0; giả lệnh (I) chỉ nói nếu đã có |
+| Công tơ | 2–3 phút | 2, C, D, F, R, I | P0; giả lệnh (I) là phần P1, đã có trong code |
 | Firmware | 1–2 phút | 3, U, F, R, I | Cảnh P1 |
 | Tổng kết | 30 s | 0 | |
 | Phụ lục | khi hội đồng hỏi | T | Không nằm trong thời lượng |
@@ -122,7 +122,9 @@ Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/0
 > "Em bắt lệnh CẮT ĐIỆN lúc nãy và phát lại sau khi điện đã đóng. Tag đúng, nên IP bảo hợp lệ. Nhưng bộ đếm đã cũ nên công tơ bỏ. Không có bộ đếm, ai nghe lén một lệnh cắt điện đều cắt điện được nhà người khác."
 - **Nói đúng giới hạn:** cách này không chống được tấn công chuyển tiếp tín hiệu (relay) (Phụ lục D).
 
-**(Nếu đã có phím I) Bấm I.** "Giả lệnh cắt điện khi không có key": IP bác, đếm vào "Giả lệnh". Chưa có thì bỏ qua, không nhắc.
+**Bấm I (giả lệnh cắt điện).** Footer "IP từ chối lệnh giả"; đường truyền có dòng đỏ "HES #n … CẮT giả"; điện giữ nguyên; đếm vào "Giả lệnh" trên dải số.
+
+> "Em tự bịa một lệnh cắt điện, không có key: ciphertext và tag đều ngẫu nhiên. IP bác ngay, nhà vẫn có điện."
 
 ### 2.4. Cảnh firmware (1–2 phút)
 

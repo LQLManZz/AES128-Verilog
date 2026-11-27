@@ -1,3 +1,5 @@
+import struct
+
 import pytest
 
 from host import gcm_model, links, protocol
@@ -87,3 +89,18 @@ def test_every_reading_gets_a_fresh_iv_and_the_ip_counts_each_message():
     scene.command(scene_meter.CUT)
     assert counters.duplicate_ivs == 0 and counters.ip_messages == 4
     assert [counter for counter, _ in scene.readings] == [1, 2, 3]
+
+
+def test_a_forged_cut_is_refused_by_the_ip():
+    scene, counters = make()
+    assert scene.on_key("i") == "IP từ chối lệnh giả"
+    assert scene.power_on and counters.blocked == {"forge_command": 1}
+    assert scene.on_key("c") == "Đã cắt điện" and not scene.power_on
+
+
+def test_a_forged_tag_the_ip_accepts_is_a_warning_not_a_block(monkeypatch):
+    scene, counters = make()
+    accepted = struct.pack(">BI", scene_meter.CUT, 0)
+    monkeypatch.setattr(scene_meter.frame, "open_ip", lambda channel, key, sealed: accepted)
+    assert scene.on_key("i") == "CẢNH BÁO: IP chấp nhận tag ngẫu nhiên"
+    assert scene.power_on and counters.blocked == {}

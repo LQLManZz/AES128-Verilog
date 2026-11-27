@@ -2,7 +2,8 @@
 library; the head-end seals CUT and RESTORE and the meter's IP verifies them.
 
 F makes the attacker flip a bit of the next reading, which the head-end refuses; R replays a captured CUT,
-which the IP verifies (the tag is good) and the meter then refuses, because its counter is old.
+which the IP verifies (the tag is good) and the meter then refuses, because its counter is old; I sends a CUT
+made up without the key (random ciphertext and tag), which the IP refuses.
 """
 
 import dataclasses
@@ -143,6 +144,23 @@ class MeterScene:
         self._notice = "Đã đóng điện" if self.power_on else "Đã cắt điện"
         return self._notice
 
+    def _forge(self) -> str:
+        """A CUT made up without the key. The IP refuses the tag before the meter looks at the counter, so the
+        counter is not committed and the power stays as it is."""
+        payload_bytes = struct.calcsize(">BI")
+        header = frame.Header(frame.HEADEND, self._head_counter.next(), payload_bytes, frame.KIND_COMMAND)
+        sealed = frame.Sealed(header, attacker.random_like(bytes(16)), attacker.random_like(bytes(16)))
+        received = self._receive(sealed)
+        self._image = None
+        if received is None:
+            self._counters.block("forge_command")
+            self._wire_line("HES", sealed, "CẮT giả", True)
+            self._notice = "IP từ chối lệnh giả"
+        else:  # A random tag verifies with probability 2**-128: only a broken IP, sim or bitstream gets here
+            self._wire_line("HES", sealed, "CẮT giả", True)
+            self._notice = "CẢNH BÁO: IP chấp nhận tag ngẫu nhiên"
+        return self._notice
+
     def _replay(self) -> str:
         if self._captured is None:
             return "Chưa bắt được lệnh cắt điện nào để phát lại"
@@ -169,6 +187,8 @@ class MeterScene:
             return "Kẻ tấn công sẽ sửa chỉ số kế tiếp"
         if key == "r":
             return self._replay()
+        if key == "i":
+            return self._forge()
         return None
 
     # Drawing
@@ -208,7 +228,7 @@ class MeterScene:
         if self._tamper_next:
             draw.text((left, SCENE_HEIGHT - _GAP - 70), "Kẻ tấn công sắp sửa chỉ số kế tiếp", font=self._fonts[15],
                       fill=_BAD)
-        draw.text((left, SCENE_HEIGHT - _GAP - 44), "C cắt   D đóng   F sửa chỉ số   R phát lại lệnh cắt",
+        draw.text((left, SCENE_HEIGHT - _GAP - 44), "C cắt   D đóng   F sửa chỉ số   R phát lại lệnh cắt   I giả lệnh",
                   font=self._fonts[15], fill=_MUTED)
 
     def _draw_house(self, canvas: np.ndarray) -> None:
@@ -234,5 +254,5 @@ class MeterScene:
         bill = round((self.readings[-1][1] if self.readings else 0.0) * TARIFF_VND)
         draw.text((left, top + 190), f"Tiền điện: {_vnd(bill)} đ [ước tính]", font=self._fonts[19], fill=_TEXT)
         draw.text((left, top + 220), "giá minh họa 2 500 đ/kWh", font=self._fonts[15], fill=_MUTED)
-        refused = self._notice.startswith(("Head-end từ", "IP"))
+        refused = self._notice.startswith(("Head-end từ", "IP", "CẢNH BÁO"))
         draw.text((left, top + 260), self._notice, font=self._fonts[15], fill=_BAD if refused else _GOOD)
