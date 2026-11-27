@@ -40,7 +40,7 @@ PROMPTS = {
     "again": "Enter để về menu ",
     "mono_kept": "Cipherkey, IV, AAD cố định (--mono)",
 }
-MODES = (("camera", "Camera"), ("image", "Img"), ("raw", "Raw text"))
+MODES = (("camera", "Camera"), ("image", "Img"), ("raw", "Raw text"), ("showcase", "Showcase"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
 EXIT_LABEL = "Exit"
 LINK_ORDER = ("uart12m", "uart2m", "spi40", "spi30")
@@ -151,7 +151,7 @@ def ask_mode(ask: Ask, session: Session) -> Optional[str]:
 def ask_sim(ask: Ask, session: Session, mode: str) -> str:
     if not session.advanced:
         return SIM_ORDER[ask_number(ask, PROMPTS["run_on"], 2) - 1]
-    rtl = mode != "camera"  # The camera needs real time
+    rtl = mode not in ("camera", "showcase")  # Both need real time
     prompt = PROMPTS["run_on_advanced"].format(rtl=", 4 RTL" if rtl else "")
     return SIM_ORDER[ask_number(ask, prompt, 4 if rtl else 3) - 1]
 
@@ -237,6 +237,8 @@ def ask_round(ask: Ask, session: Session) -> Optional[Tuple[List[str], Optional[
         aes = "128" if ask_number(ask, PROMPTS["aes"], 2, "2") == 1 else "256"
         return ["selftest", "--aes", aes] + link_arguments(ask, session, sim), None
     sim = ask_sim(ask, session, mode)
+    if mode == "showcase":  # Its scenes make their own keys
+        return ["showcase", *link_arguments(ask, session, sim)], None
     if mode == "camera":
         options = camera_arguments(ask, session)
     elif mode == "image":

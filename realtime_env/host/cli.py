@@ -32,7 +32,7 @@ LOCKED_COMMANDS = ("selftest", "wifi-test", "sample")
 OPEN_OPTIONS = {"--link", "--sim", "--key", "--iv", "--aad", "-p", "--port", "--size", "--quality",
                 "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag"}
 OPEN_SIMS = (None, "model")
-LOGGED_COMMANDS = ("raw", "image", "camera", "selftest")
+LOGGED_COMMANDS = ("raw", "image", "camera", "showcase", "selftest")
 
 
 @dataclass
@@ -405,6 +405,30 @@ def camera_mode(args: argparse.Namespace) -> int:
         channel.close()
 
 
+SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", "P0"), ("3", "Cập nhật firmware", "P1"),
+                   ("4", "Lưu trữ an toàn", "P2"), ("5", "Cuộc gọi", "P2"))
+
+
+def build_showcase(args: argparse.Namespace, channel):
+    """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start()."""
+    from .showcase import metrics, shell  # Needs OpenCV, the other modes do not
+
+    counters = metrics.Counters()  # One set for all scenes, which later tasks give to the scenes that count
+    scenes = [shell.Placeholder(*scene) for scene in SHOWCASE_SCENES]
+    return shell.Shell(scenes, {}, channel.label)
+
+
+def showcase_mode(args: argparse.Namespace) -> int:
+    if args.sim == "rtl":
+        raise ValueError("Showcase cần thời gian thực: dùng --sim emu hoặc model")
+    channel = links.open_channel(args.link, args.sim, link_options(args), bytes(16))  # 16 B picks AES-128
+    try:
+        build_showcase(args, channel).run()
+    finally:
+        channel.close()
+    return 0
+
+
 def selftest_mode(args: argparse.Namespace) -> int:
     key_bytes = args.aes // 8
     report = console.Report()
@@ -503,6 +527,12 @@ def build_parser() -> argparse.ArgumentParser:
     camera_cmd.add_argument("--fps", type=float, default=0.0, metavar="N",
                             help="Live source: send at most N frames per second (default: all the camera gives)")
 
+    showcase_cmd = commands.add_parser("showcase", help="Demo window: camera, meter, firmware, storage and call scenes")
+    add_link_options(showcase_cmd)
+    showcase_cmd.add_argument("--source", help="Video file instead of the camera")
+    showcase_cmd.add_argument("--camera-index", type=int, default=0, help="Camera number (default: 0)")
+    showcase_cmd.add_argument("--size", type=parse_size, default=(640, 480), help="Frame size WIDTHxHEIGHT (default: 640x480)")
+
     selftest_cmd = commands.add_parser("selftest", help="NIST vectors through the link")
     add_link_options(selftest_cmd)
     selftest_cmd.add_argument("--aes", type=int, choices=(128, 256), default=256, help="Key size (default: 256)")
@@ -548,7 +578,7 @@ def describe_run(args: argparse.Namespace) -> str:
 
 
 def start_log(args: argparse.Namespace, argv: List[str]) -> None:
-    columns = run_log.FRAME_COLUMNS if args.command == "camera" else None
+    columns = run_log.FRAME_COLUMNS if args.command in ("camera", "showcase") else None
     log = run_log.start(log_dir(), args.command, getattr(args, "link", DEFAULT_LINK), columns)
     preset = links.LINKS[args.link]
     speed = f"{preset.baud} baud" if preset.baud else f"SCLK {preset.sclk_mhz} MHz"
@@ -566,6 +596,8 @@ def dispatch(args: argparse.Namespace) -> int:
         return image_mode(args)
     if args.command == "camera":
         return camera_mode(args)
+    if args.command == "showcase":
+        return showcase_mode(args)
     if args.command == "selftest":
         return selftest_mode(args)
     if args.command == "wifi-test":

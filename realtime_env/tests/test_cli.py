@@ -265,3 +265,16 @@ def test_non_finite_tiff_is_rejected(tmp_path, bad):
 def test_model_channel_answers_like_gcm_model():
     packets = [(0x01, bytes(16)), (0x02, bytes(12)), (0x04, bytes(16)), (0x05, b"")]
     assert links.ModelChannel().exchange(packets).responses == gcm_model.simulate(packets)
+
+
+def test_showcase_refuses_rtl(capsys):
+    assert main(["--advanced", "showcase", "--sim", "rtl"]) == 1
+    assert "Showcase cần thời gian thực" in capsys.readouterr().out
+
+
+def test_showcase_opens_five_scenes_on_the_model(monkeypatch):
+    from host.showcase import shell
+    ran = []
+    monkeypatch.setattr(shell.Shell, "run", lambda self: ran.append(self))
+    assert main(["showcase", "--sim", "model"]) == 0
+    assert [scene.key for scene in ran[0].scenes] == ["1", "2", "3", "4", "5"]

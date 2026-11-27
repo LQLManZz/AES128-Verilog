@@ -39,7 +39,7 @@ def test_header_says_when_the_kit_is_missing(capsys):
 
 def test_plain_menu_offers_three_modes_and_exit(capsys):
     one_round("0")
-    assert " 1 Camera   2 Img   3 Raw text   0 Exit" in capsys.readouterr().out
+    assert " 1 Camera   2 Img   3 Raw text   4 Showcase   0 Exit" in capsys.readouterr().out
 
 
 def test_camera_keeps_the_defaults_on_enter():
@@ -98,8 +98,8 @@ def test_the_menu_comes_back_after_each_run_and_refuses_a_reused_iv(capsys):
 
 def test_advanced_unlocks_links_simulators_and_selftest(capsys):
     ran = one_round("3", "1", "3", "", "", "", "", "2", "clip.avi", "3", "y", KEY, IV, "", "",
-                    "4", "2", "1", "", advanced=True)
-    assert "4 Self-test NIST" in capsys.readouterr().out
+                    "5", "2", "1", "", advanced=True)
+    assert "5 Self-test NIST" in capsys.readouterr().out
     assert ran[0] == ["camera", "--codec", "jpeg", "--source", "clip.avi", "--realtime", "--loop",
                       "--tamper-every", "3", "--link", "spi40", "--sim", "emu", "--paced", "--key", KEY, "--iv", IV]
     assert ran[1] == ["selftest", "--aes", "128", "--link", "spi40", "--sim", "model"]
@@ -143,3 +143,11 @@ def test_the_plain_command_line_runs_without_advanced(capsys, tmp_path, monkeypa
 def test_advanced_may_stand_after_the_command(capsys):
     assert main(["selftest", "--sim", "model", "--advanced"]) == 0
     assert "4/4 PASS" in capsys.readouterr().out
+
+
+def test_showcase_asks_no_key():
+    session = menu.Session(False)
+    session.port = "COM12"
+    answers = iter(["4", "1"])
+    assert menu.ask_round(lambda prompt: next(answers), session) == (
+        ["showcase", "--link", "uart12m", "-p", "COM12"], None)
