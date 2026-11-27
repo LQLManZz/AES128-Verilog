@@ -1,6 +1,7 @@
 """Counters for the showcase screen, capacity figures, and the saved measurements."""
 
 import json
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Set
@@ -32,21 +33,30 @@ def save_measurement(name: str, value, path: Path = MEASUREMENTS) -> None:
 
 @dataclass
 class Counters:
+    """Written by the pipeline threads, read by the window: blocks and IVs go through the lock."""
     blocked: Dict[str, int] = field(default_factory=dict)
     ip_messages: int = 0
     standard_matches: int = 0
     plaintext_to_cloud: int = 0
     duplicate_ivs: int = 0
     _ivs: Set[bytes] = field(default_factory=set, repr=False, compare=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def block(self, kind: str) -> None:
-        self.blocked[kind] = self.blocked.get(kind, 0) + 1
+        with self._lock:
+            self.blocked[kind] = self.blocked.get(kind, 0) + 1
+
+    def blocked_snapshot(self) -> Dict[str, int]:
+        with self._lock:
+            return dict(self.blocked)
 
     @property
     def total_blocked(self) -> int:
-        return sum(self.blocked.values())
+        with self._lock:
+            return sum(self.blocked.values())
 
     def record_iv(self, iv: bytes) -> None:
-        if iv in self._ivs:
-            self.duplicate_ivs += 1
-        self._ivs.add(iv)
+        with self._lock:
+            if iv in self._ivs:
+                self.duplicate_ivs += 1
+            self._ivs.add(iv)

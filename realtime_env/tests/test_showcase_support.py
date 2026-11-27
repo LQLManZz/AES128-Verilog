@@ -49,6 +49,14 @@ def test_counters_count_blocked_attacks_and_repeated_ivs():
     assert counters.duplicate_ivs == 1
 
 
+def test_counters_hand_readers_a_copy_of_the_blocked_counts():
+    counters = metrics.Counters()
+    counters.block("flip")
+    snapshot = counters.blocked_snapshot()
+    counters.block("flip")
+    assert snapshot == {"flip": 1} and counters.blocked_snapshot() == {"flip": 2}
+
+
 def test_percent_of_capacity():
     assert metrics.percent_of(600_000, metrics.UART_BYTES_PER_S) == pytest.approx(50.0)
     assert metrics.percent_of(8e6, metrics.CORE_BYTES_PER_S) == pytest.approx(1.0)

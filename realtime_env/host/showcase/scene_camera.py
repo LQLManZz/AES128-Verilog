@@ -1,0 +1,235 @@
+"""Scene 1: a home camera streams to the cloud, and the viewer plays the attacker in between.
+
+With E2EE off the cloud sees the video. With E2EE on the IP encrypts every frame, and the home app has
+the IP decrypt and verify it. F, R and I make the attacker flip a bit, replay an old frame or forge one;
+each is blocked by the tag or by the replay check, and counted.
+"""
+
+import dataclasses
+import os
+import time
+import types
+from typing import List, Optional, Tuple
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw
+
+from .. import camera, framing, gcm_model, links
+from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _GAP, _HEADER_HEIGHT, _METRIC_HEIGHT, _MUTED,
+                           _PANEL_HEIGHT, _TEXT, FrameResult, View, load_font)
+from . import attacker, frame, metrics, nonce
+
+STRIP_HEIGHT = 40
+_TEXT_PERIOD_S = 0.25  # As the camera window: text is the slow part to draw
+_RECENT_S = 3.0
+_FIRST_IV = frame.CAMERA + (1).to_bytes(4, "big")
+_LABELS = ("Camera trong nhà", "Đám mây, kẻ nghe lén thấy", "App chủ nhà: IP giải mã và xác thực")
+FLIP, REPLAY, INJECT = "Lật 1 bit", "Phát lại khung cũ", "Khung giả"
+_ATTACKS = {"f": ("flip", "Đã gửi: lật 1 bit"), "r": ("replay", "Đã gửi: phát lại khung cũ"),
+            "i": ("inject", "Đã gửi: khung giả")}
+_KIND_OF = {FLIP: "flip", REPLAY: "replay", INJECT: "inject"}  # FrameResult.reason -> counter
+
+
+class CameraScene:
+    key = "1"
+    title = "Camera gia đình"
+
+    def __init__(self, source: Optional[str], camera_index: int, size: Tuple[int, int], channel,
+                 counters: metrics.Counters, codec: str = "h264", replay_after_s: float = 5.0,
+                 key: Optional[bytes] = None):
+        self._source_path, self._camera_index, self._size = source, camera_index, size
+        self._channel, self._counters, self._codec = channel, counters, codec
+        self._replay_after_s = replay_after_s
+        self._key = key or os.urandom(16)
+        self._aad = frame.Header(frame.CAMERA, 0, 0, frame.KIND_VIDEO).pack()
+        self._origin = "[kit]" if isinstance(channel, links.HardwareChannel) else "[giả lập]"
+        self._recorder = attacker.Recorder()
+        self._attacks = attacker.AttackQueue()
+        self._window = nonce.ReplayWindow()  # Kept across E2EE off and on, as the counter is
+        self._fonts = {size: load_font(size) for size in (15, 19)}
+        self._panel = (size[0] * _PANEL_HEIGHT // size[1], _PANEL_HEIGHT)
+        self.encrypted = False
+        self.stats = camera.Stats()
+        self._source = None
+        self._stream: Optional[camera.FrameStream] = None  # Running while E2EE is on
+        self._last: Optional[camera.FrameStream] = None    # The newest stream, running or not: its next_iv goes on
+        self._view: Optional[View] = None
+        self._plain_base: Optional[np.ndarray] = None
+        self._strip: Optional[np.ndarray] = None
+        self._strip_text = ""
+        self._strip_at = 0.0
+
+    def start(self) -> None:
+        self.encrypted = False
+        self._source = camera.open_source(self._source_path, self._camera_index,
+                                          realtime=bool(self._source_path), loop=bool(self._source_path))
+
+    def stop(self) -> None:
+        """Safe after a start() that failed halfway, and twice."""
+        try:
+            self._end_stream()
+        finally:
+            source, self._source = self._source, None
+            if source is not None:
+                source.close()
+
+    def on_key(self, key: str) -> Optional[str]:
+        if key == "e":
+            if self.encrypted:
+                self._end_stream()
+                return "E2EE tắt: đám mây thấy video rõ"
+            if self._last is not None and self._last.alive():  # Its IVs are not final yet
+                return "Luồng trước chưa dừng hẳn, bấm E lại sau"
+            self._start_stream()
+            return "E2EE bật: đám mây chỉ thấy ciphertext"
+        if key not in _ATTACKS:
+            return None
+        if not self.encrypted:
+            return "Bật E2EE trước (phím E)"
+        kind, sent = _ATTACKS[key]
+        if kind == "replay" and self._recorder.older_than(self._replay_after_s, time.monotonic()) is None:
+            return "Chưa có khung cũ để phát lại"
+        self._attacks.request(kind)
+        return sent
+
+    def _start_stream(self) -> None:
+        args = types.SimpleNamespace(size=self._size, quality=70, codec=self._codec, frames=0,
+                                     buffer_frames=camera.BUFFER_FRAMES, fpga_decrypt=True, tamper_every=0)
+        iv = self._last.next_iv if self._last is not None else _FIRST_IV
+        secrets = types.SimpleNamespace(key=self._key, iv=iv, aad=self._aad)
+        fps = getattr(self._source, "fps", 0)
+        stats = camera.Stats()
+        badge = "Phần cứng" if self._origin == "[kit]" else "Giả lập, không phải kit"
+        view = View("AES-128-GCM, IP mã hoá và giải mã", badge, self._size, "", 1 / fps if fps else 0.0,
+                    labels=_LABELS)
+        stream = camera.FrameStream(args, secrets, self._channel, self._source, stats, self._publish,
+                                    self._tap, self._accept)
+        self.stats, self._view = stats, view
+        stream.start()
+        self._stream = self._last = stream
+        self.encrypted = True
+
+    def _end_stream(self) -> None:
+        """Stops the stream and raises what stopped it, if anything did."""
+        stream, self._stream = self._stream, None
+        self.encrypted = False
+        while self._attacks.take():  # An attack asked for under this stream goes with it
+            pass
+        if stream is not None:
+            stream.stop()
+            stream.finish()
+
+    # On the pipeline threads
+
+    def _publish(self, result: FrameResult) -> None:
+        """Counts an attack only when its frame was really refused."""
+        if result.plain is None and result.reason in _KIND_OF:
+            self._counters.block(_KIND_OF[result.reason])
+        self._view.publish(result)
+
+    def _tap(self, encrypted: camera.Encrypted) -> List[camera.Encrypted]:
+        counters = self._counters
+        for message, reply in zip(encrypted.messages, encrypted.replies):
+            standard = gcm_model.run_message(encrypted.key, message.iv, message.aad, message.data)[1]
+            counters.standard_matches += int(standard == reply.tag)
+        counters.ip_messages += len(encrypted.messages)
+        for message in encrypted.messages:
+            counters.record_iv(message.iv)
+
+        now = time.monotonic()
+        old = self._recorder.older_than(self._replay_after_s, now)
+        kind = self._attacks.take()
+        if kind != "flip":  # A frame the attacker destroyed never reached the app: sending it later is no replay
+            self._recorder.add(encrypted, now)
+        if kind == "flip":
+            first = encrypted.replies[0]
+            replies = [first._replace(data=attacker.flip_bit(first.data))] + encrypted.replies[1:]
+            return [dataclasses.replace(encrypted, replies=replies, attack=FLIP)]
+        if kind == "replay":
+            if old is None:  # Not old enough yet: try again with a later frame
+                self._attacks.request(kind)
+                return [encrypted]
+            return [dataclasses.replace(old, attack=REPLAY), encrypted]
+        if kind == "inject":
+            forged = [framing.Reply(attacker.random_like(reply.data), attacker.random_like(reply.tag))
+                      for reply in encrypted.replies]
+            return [dataclasses.replace(encrypted, replies=forged, attack=INJECT), encrypted]
+        return [encrypted]
+
+    def _accept(self, encrypted: camera.Encrypted) -> Optional[str]:
+        """Runs only after the tag passed, so only a good frame moves the window on."""
+        counter = int.from_bytes(encrypted.messages[0].iv[8:], "big")
+        if not self._window.check(frame.CAMERA, counter):
+            return REPLAY
+        self._window.commit(frame.CAMERA, counter)
+        return None
+
+    # On the main thread
+
+    def compose(self) -> np.ndarray:
+        if not self.encrypted:
+            return self._plain_view()
+        stream = self._stream
+        if not stream.alive():
+            self._end_stream()  # Raises what stopped the stream
+            raise OSError("Nguồn hình đã dừng")
+        picture = self._view.compose(self._source.peek(), self.stats, stream.dropped, stream.backlog())
+        return np.vstack([picture, self._metrics_strip(picture.shape[1])])
+
+    def _numbers(self) -> str:
+        rate = self.stats.recent(_RECENT_S).mbps * 1e6
+        blocked = self._counters.blocked_snapshot()
+        origin = self._origin
+        return (f"Link {metrics.percent_of(rate, metrics.UART_BYTES_PER_S):.1f}% của 1,2 MB/s {origin}   "
+                f"Lõi IP {metrics.percent_of(rate, metrics.CORE_BYTES_PER_S):.3f}% của 800 MB/s [thiết kế]   "
+                f"Chặn {origin}: lật bit {blocked.get('flip', 0)}, phát lại {blocked.get('replay', 0)}, "
+                f"khung giả {blocked.get('inject', 0)}   "
+                f"Tag khớp thư viện chuẩn {origin}: {self._counters.standard_matches}/"
+                f"{self._counters.ip_messages} message")
+
+    def _metrics_strip(self, width: int) -> np.ndarray:
+        now = time.perf_counter()
+        if self._strip is not None and self._strip.shape[1] == width and now - self._strip_at < _TEXT_PERIOD_S:
+            return self._strip
+        self._strip_at = now
+        text = self._numbers()
+        if self._strip is None or self._strip.shape[1] != width or text != self._strip_text:
+            layer = Image.fromarray(np.full((STRIP_HEIGHT, width, 3), _BACKGROUND, dtype=np.uint8))
+            ImageDraw.Draw(layer).text((_GAP + 4, STRIP_HEIGHT // 2), text, font=self._fonts[15], fill=_TEXT,
+                                       anchor="lm")
+            self._strip, self._strip_text = np.asarray(layer), text
+        return self._strip
+
+    def _left(self, index: int) -> int:
+        return _GAP + index * (self._panel[0] + _GAP)
+
+    def _draw_plain_base(self) -> np.ndarray:
+        """The text of the E2EE-off screen, drawn once; the same size as the E2EE-on one."""
+        panels_top = _HEADER_HEIGHT + _CAPTION_HEIGHT
+        width = 3 * self._panel[0] + 4 * _GAP
+        height = panels_top + _PANEL_HEIGHT + _GAP + _METRIC_HEIGHT + _GAP + STRIP_HEIGHT
+        layer = Image.fromarray(np.full((height, width, 3), _BACKGROUND, dtype=np.uint8))
+        draw = ImageDraw.Draw(layer)
+        draw.text((_GAP + 4, 9), "E2EE tắt", font=self._fonts[19], fill=_BAD)
+        captions = ((_LABELS[0], _MUTED), ("Đám mây, kẻ nghe lén thấy: video rõ", _BAD), ("App chủ nhà", _MUTED))
+        for index, (caption, color) in enumerate(captions):
+            draw.text((self._left(index), _HEADER_HEIGHT + 3), caption, font=self._fonts[15], fill=color)
+        bottom = panels_top + _PANEL_HEIGHT + _GAP
+        draw.text((width // 2, (bottom + height) // 2), "Video rời nhà ở dạng rõ. Bấm E để bật E2EE.",
+                  font=self._fonts[19], fill=_TEXT, anchor="mm")
+        return np.asarray(layer)
+
+    def _plain_view(self) -> np.ndarray:
+        if self._plain_base is None:
+            self._plain_base = self._draw_plain_base()
+        canvas = self._plain_base.copy()
+        live = self._source.peek() if self._source is not None else None
+        panel = (np.full((self._panel[1], self._panel[0], 3), _CARD, dtype=np.uint8) if live is None
+                 else cv2.resize(live, self._panel, interpolation=cv2.INTER_AREA))
+        top = _HEADER_HEIGHT + _CAPTION_HEIGHT
+        for index in range(3):
+            canvas[top:top + self._panel[1], self._left(index):self._left(index) + self._panel[0]] = panel
+        left = self._left(1)
+        cv2.rectangle(canvas, (left, top), (left + self._panel[0] - 1, top + self._panel[1] - 1), _BAD, 3)
+        return canvas
