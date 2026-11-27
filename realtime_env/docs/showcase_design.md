@@ -147,7 +147,7 @@ Phím dùng chung: **F** sửa dữ liệu, **R** phát lại, **I** chèn gói 
 - **Mở màn bằng số liệu:**
   - Bộ Tư pháp Mỹ (03/2026): bốn botnet đã nhiễm hơn 3 triệu thiết bị, phần lớn là webcam, đầu ghi và router.
   - Cloudflare: DDoS kỷ lục 31,4 Tbps (quý 4/2025).
-  - QCVN yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật.
+  - QCVN 135 (nay được QCVN 11:2026/BCA thay từ 01/07/2026) yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật.
 - **Cách chạy:**
   - Hãng (pycryptodome) mã hóa ảnh firmware 256 KB thành các chunk 240 B.
   - IP giải mã và xác thực mọi chunk trong một lần truyền; thanh tiến trình đếm số chunk.
@@ -207,7 +207,7 @@ Phím dùng chung: **F** sửa dữ liệu, **R** phát lại, **I** chèn gói 
 
 **Câu hỏi khó hội đồng có thể đặt:** "Đi hết đường demo, IP chậm hơn bộ tăng tốc của một vi điều khiển rẻ?"
 - Đúng vậy: engine xử lý 8,66 MB/s, còn SAME54 đạt 14,47 MB/s.
-- Cổ chai là wrapper xử lý từng byte và đường UART; lõi xử lý 16 byte mỗi clock. M1 đo con số này.
+- Cổ chai là wrapper xử lý từng byte và đường UART; lõi xử lý 16 byte mỗi clock. M1 đã đo: 94 block hơn 1 block đúng 93 clock, tức 1 block mỗi clock [RTL].
 - Sửa wrapper nằm ở P3.
 
 ### 4.5. Số đo mới (không sửa RTL của IP)
@@ -220,6 +220,11 @@ Phím dùng chung: **F** sửa dữ liệu, **R** phát lại, **I** chèn gói 
 | M4 | Build thử ở 100 MHz để có Fmax thật | P2 |
 
 Kết quả ghi vào `output/showcase/measurements.json`; màn phụ lục đọc từ file này.
+
+**Kết quả M1 (đã đo, [RTL]):**
+- Lõi nhận đúng 1 block mỗi clock: 94 block hơn 1 block đúng +93 clock, cả khi đổi key (127 so với 34 clock) lẫn khi giữ key (113 so với 20 clock).
+- Mỗi message tốn thêm **19 clock** khi chỉ nạp IV (lõi đứng riêng, giữ key) và **33 clock** khi nạp lại key. Block AAD tính thêm 1 clock.
+- `aes_gcm_engine` hiện tại luôn nạp lại key mỗi message và giới hạn 15 block mỗi message, nên số thực của engine là +33 clock. Số 94 block và số giữ key là số của riêng lõi.
 
 ### 4.6. Cấu trúc code
 
@@ -298,7 +303,7 @@ Nếu trễ, P0 vẫn phải xong trước 04/12. Phần P1 chưa làm được 
 
 - WhatsApp có hơn 3 tỷ người dùng mỗi tháng (quý 1/2025) và mã hóa nội dung tin bằng AES-256-CBC kèm HMAC-SHA256.
 - Con số chính thức gần nhất về lượng tin là khoảng 100 tỷ tin mỗi ngày (10/2020), tức khoảng 1,16 triệu tin mỗi giây.
-- Một IP ở 50 MHz xử lý khoảng 0,94 triệu tin 100 B mỗi giây [ước tính, M1 sẽ đo]. Tốc độ không phải bài toán của E2EE.
+- Một tin 100 B là 7 block dữ liệu cộng 1 block AAD. M1 đo tin này tốn 41 clock khi nạp lại key (7 + 1 + 33), tức 0,82 µs ở 50 MHz: khoảng 1,22 triệu tin mỗi giây [RTL], **riêng lõi cùng bắt tay nạp key, chưa kể wrapper và UART (engine 8,66 MB/s)**. Để so: WhatsApp xử lý khoảng 1,16 triệu tin mỗi giây trên toàn hệ thống (số của 10/2020). Số này không nói rằng engine hiện tại nhanh như vậy (engine thật thấp hơn nhiều). Ý chính: 1,16 triệu tin mỗi giây của WhatsApp trải trên hàng tỷ điện thoại, nên mỗi máy chỉ mã hóa rất ít tin mỗi giây và CPU đã có lệnh AES; tốc độ mã hóa không phải điểm nghẽn của E2EE trên điện thoại, và một lõi IP nhỏ cũng không phải yếu tố giới hạn.
 - RFC 9420 §17.1: "The mandatory-to-implement cipher suite for MLS 1.0 is MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".
 - iOS 26.5 (11/05/2026) bật E2EE cho RCS giữa iPhone và Android (nhãn beta, cần nhà mạng ở cả hai đầu).
 

@@ -1,0 +1,264 @@
+# Showcase AES-128-GCM: kịch bản thuyết trình và bảng số liệu
+
+Tài liệu cho buổi demo "IP bảo mật trong đời sống" (P0 xong trước 04/12/2026). Thiết kế đầy đủ ở [showcase_design.md](showcase_design.md).
+
+**Cách đọc số hiệu nguồn:**
+- **[C-n]** là dòng n của Phụ lục C trong `showcase_design.md` (số liệu đã rà soát nguồn). Dòng ⏳ là nguồn cũ hơn 2 năm: khi nói phải nêu năm.
+- **[B-n]** là dòng n của bảng Phụ lục B (hồ sơ IP): 1 tài nguyên, 2 clock, 3 lõi, 4 engine và `uart12m`, 5 SAME54, 6 Xiphera, 7 chỗ trống trên chip.
+- **[M1]** là bảng clock mỗi message của lõi, đo bằng QuestaSim: `output/showcase/measurements.json`, khóa `m1`.
+- **§n** là mục n của `showcase_design.md`; số lấy từ thiết kế, không phải số đo.
+- Nhãn trên màn hình: [kit], [giả lập], [RTL], [thiết kế], [PC], [ngoài], [ước tính]. Khi chạy với `--sim`, số trên màn hình mang nhãn [giả lập]: nói rõ "đây là giả lập", không nói là kit.
+
+## 1. Cách chạy
+
+```bash
+python realtime_env/main.py showcase                       # kit, UART 12 Mbaud, tự tìm cổng
+python realtime_env/main.py showcase -p COM12              # chỉ định cổng
+python realtime_env/main.py showcase --sim model           # không cần kit
+python realtime_env/main.py --advanced showcase --sim emu  # giả lập đúng nhịp của link, gần kit nhất
+python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # không có webcam
+```
+
+- **Menu:** chạy `python realtime_env/main.py`, chọn `4 Showcase`, rồi chọn chạy trên FPGA hay giả lập.
+- **Không có webcam:** thêm `--advanced --source <video>`; video được phát lặp ở nhịp của chính nó. `--camera-index N` chọn webcam khác (cũng cần `--advanced`).
+- **`--sim rtl` bị từ chối:** `Showcase cần thời gian thực: dùng --sim emu hoặc model`.
+- **Key:** mỗi cảnh tự tạo key ngẫu nhiên lúc mở showcase; không cần đưa `--key`, `--iv`, `--aad`. Không dùng `--mono` (§4.2).
+- **Log:** mỗi lần chạy ghi một file trong `logs/` (README, mục Log). Màn tổng kết phải khớp log.
+
+### Bảng phím
+
+| Phím | Việc |
+|---|---|
+| 1 | Cảnh camera gia đình |
+| 2 | Cảnh công tơ điện |
+| 3 | Cảnh cập nhật firmware (chưa có thì hiện "Sắp có") |
+| 4, 5 | Lưu trữ, cuộc gọi: "Sắp có" (P2) |
+| 0 | Màn tổng kết |
+| T | Màn phụ lục kỹ thuật (bấm lần nữa để đóng) |
+| Q, Esc | Thoát |
+
+| Phím trong cảnh | Camera (1) | Công tơ (2) |
+|---|---|---|
+| E | Bật hoặc tắt E2EE | không dùng |
+| F | Lật 1 bit khung hiện tại | Sửa chỉ số kế tiếp trên đường truyền |
+| R | Phát lại khung cũ khoảng 5 giây trước | Phát lại lệnh "CẮT ĐIỆN" đã bắt được |
+| I | Chèn khung giả | Giả lệnh cắt điện khi không có key (P1, chưa có trong code) |
+| C, D | không dùng | Gửi lệnh "CẮT ĐIỆN" và "ĐÓNG ĐIỆN" |
+
+Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh chân trang báo "Bật E2EE trước (phím E)" nếu quên. Phím R của camera báo "Chưa có khung cũ để phát lại" nếu bấm trong khoảng 5 giây đầu sau khi bật E2EE. Phím R của công tơ báo "Chưa bắt được lệnh cắt điện nào để phát lại" nếu chưa từng bấm C.
+
+## 2. Kịch bản theo phút
+
+| Phần | Thời lượng | Phím | Ghi chú |
+|---|---|---|---|
+| Mở đầu | 30 s | (cửa sổ đang ở cảnh 1) | Chưa bấm gì |
+| Camera | 3 phút | 1, E, F, R, I | P0 |
+| Công tơ | 2–3 phút | 2, C, D, F, R | P0; giả lệnh (I) chỉ nói nếu đã có |
+| Firmware | 1–2 phút | 3, U, F, R, I | Chỉ khi đã có cảnh firmware (P1) |
+| Tổng kết | 30 s | 0 | |
+| Phụ lục | khi hội đồng hỏi | T | Không nằm trong thời lượng |
+
+Tổng: 7 đến 9 phút. Không có cảnh firmware thì còn 6 đến 7 phút.
+
+Lời nói dưới đây là gợi ý; đoạn trong ngoặc kép là câu mang số, mỗi số kèm số hiệu nguồn ở cuối câu.
+
+### 2.1. Mở đầu (30 s)
+
+> "Camera, công tơ điện, đầu ghi hình đều là thiết bị IoT, và thế giới có khoảng 21,1 tỷ thiết bị như vậy năm 2025 [C-24]. IP AES-GCM chúng em làm không phải để thay Messenger: Messenger đã mã hóa đầu cuối mặc định từ tháng 12/2023 [C-19]. Giá trị của IP nằm ở những thiết bị chưa có điều đó. Chúng em đưa IP vào hai thiết bị quen thuộc và để quý vị tự tay tấn công."
+
+- Messenger, và vì sao không chọn hướng đó: Phụ lục A, §1.
+- Nói ngay một câu về nhãn: "Con số nào cũng ghi nguồn và nhãn [kit], [giả lập] hay [thiết kế]."
+
+### 2.2. Cảnh camera (3 phút)
+
+**Bấm 1.** Màn hình ghi "E2EE tắt", khung giữa "Đám mây, kẻ nghe lén thấy: video rõ" viền đỏ, và dòng "Video rời nhà ở dạng rõ. Bấm E để bật E2EE."
+
+> "Đây là camera giá rẻ hôm nay: video rời nhà ở dạng rõ. Ở Việt Nam có hơn 800 000 camera để lộ hình công khai, số của Bộ TT&TT năm 2024 [C-1]. Nguyên nhân là mật khẩu yếu hoặc mặc định và không cập nhật phần mềm [C-2]. Và hình đó bị bán: quyền xem camera được rao theo gói 150 000 đến 800 000 đồng [C-3]."
+
+**Bấm E.** Footer: "E2EE bật: đám mây chỉ thấy ciphertext". Khung giữa thành các ô ciphertext thật; khung phải là "App chủ nhà: IP giải mã và xác thực".
+
+> "Bật E2EE: kẻ ở giữa chỉ thấy các ô nhiễu này. Mỗi khung H.264 được IP mã hóa AES-GCM-128, rồi lại đưa qua IP để giải mã và kiểm tag. Một nhà thông minh trung bình chịu 29 cuộc tấn công mỗi ngày, so với 10 cuộc năm 2024 [C-5]."
+
+**Chỉ vào các ô số đo.** Hai ô `Xử lý` (fps) và `Trễ p95` nằm trong các thẻ số của cửa sổ camera. Dải số ở đáy (cập nhật mỗi 0,25 s) có `Link x% của 1,2 MB/s`, `Lõi IP x% của 800 MB/s [thiết kế]`, số tấn công bị chặn theo loại và `Tag khớp thư viện chuẩn n/m message`.
+
+> "Dải số này đọc từ chính đường truyền. Đường UART là 1,2 MB/s; lõi IP là 800 MB/s [B-3], nên ngay cả khi đường UART đầy, lõi mới dùng 0,15 % công suất; con số thật hiện ngay trên màn hình. Và mỗi tag IP tính đều được so với thư viện chuẩn: n trên n khớp."
+
+**Bấm F (lật 1 bit).** Footer "Đã gửi: lật 1 bit"; khung phải chuyển đỏ "BỊ CHẶN", lý do "Lật 1 bit", sau đó "chờ khung I" cho tới khi có khung IDR.
+
+> "Em lật đúng một bit của khung đang bay. IP tính tag khác đi và báo `VERIFY_FAIL`, không nhả plaintext. Khung H.264 phụ thuộc nhau nên hình chờ khung I kế tiếp."
+
+**Bấm R (phát lại)**, khoảng 5 giây sau khi bật E2EE (§4.3).
+
+> "Giờ em chèn lại một khung cũ nguyên vẹn. Khung này tag hoàn toàn hợp lệ, nên IP không phân biệt được. Việc chặn do bộ đếm: bên nhận chỉ nhận bộ đếm lớn hơn bộ đếm cuối. Nói thẳng: IP xác thực IV, việc so bộ đếm làm ở host."
+
+**Bấm I (khung giả).** Khung phải đỏ "BỊ CHẶN", lý do "Khung giả".
+
+> "Khung giả với tag ngẫu nhiên: IP bác. Bộ đếm chặn lại tấn công phát lại, tag chặn tấn công sửa và giả. Số tấn công bị chặn theo từng loại hiện ngay trên dải số."
+
+**Chuyển cảnh:** "Camera là chuyện riêng tư. Công tơ điện là chuyện tiền."
+
+Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/07/2026, yêu cầu 2.2.1 bắt buộc mật mã an toàn cho kênh giao tiếp của camera giám sát [C-6]."
+
+### 2.3. Cảnh công tơ (2–3 phút)
+
+**Bấm 2.** Ba thẻ: "Công tơ nhà bạn", "Đường truyền", "Công ty điện lực (head-end)". Mỗi giây trên màn hình ứng với 15 phút dùng điện (§4.3); mỗi lần đọc thêm 0,25 kWh (tham số của cảnh, không phải số liệu thật).
+
+> "Công tơ là nơi tiền điện được tính. Ấn Độ thất thoát 15,04 % điện năng ở khâu phân phối, năm tài chính 2024-25 [C-10]. Brazil năm 2025 mất 45 TWh phi kỹ thuật, bằng 7,1 % điện năng đưa vào lưới [C-10]. Thế giới có khoảng 1,42 tỷ công tơ thông minh, phủ khoảng 55 % hộ [C-12]. Phần lớn công tơ đạt chứng nhận DLMS UA hỗ trợ AES-GCM-128 (Security Suite 0): chuẩn quốc tế, nguồn 2023 [C-14]."
+
+- Nói "Công ty điện lực", không nói tên thương hiệu. Không nói "EVN" trên sân khấu.
+- Chỉ vào dải hex ở thẻ giữa: "Kẻ nghe lén chỉ thấy ciphertext và tag."
+- Chỉ vào thẻ phải: "Tiền điện: x đ [ước tính]. Giá minh họa 2 500 đồng/kWh." (§4.3)
+
+**Bấm F.** Footer "Kẻ tấn công sẽ sửa chỉ số kế tiếp"; trong giây kế tiếp dòng đỏ trên đường truyền và thẻ phải ghi "Head-end từ chối: chỉ số bị sửa".
+
+> "Em sửa chỉ số kế tiếp để giảm tiền điện. Head-end mở bằng thư viện chuẩn, tag không khớp, từ chối. Hai bên là hai cài đặt độc lập cùng ra một kết quả."
+
+**Bấm C rồi D.** C: "Đã cắt điện", biểu tượng nhà xám, "Mất điện". D: "Đã đóng điện".
+
+> "Lệnh đi xuống thì ngược lại: head-end mã hóa, IP của công tơ xác thực. Công tơ chỉ thi hành khi IP trả `VERIFY_PASS` và bộ đếm còn mới."
+
+**Bấm R (sau C và D).** Footer "IP xác thực đúng nhưng bộ đếm cũ: bỏ lệnh phát lại"; nhà vẫn có điện.
+
+> "Em bắt lệnh CẮT ĐIỆN lúc nãy và phát lại sau khi điện đã đóng. Tag đúng, nên IP bảo hợp lệ. Nhưng bộ đếm đã cũ nên công tơ bỏ. Không có bộ đếm, ai nghe lén một lệnh cắt điện đều cắt điện được nhà người khác."
+- **Nói đúng giới hạn:** cách này không chống được tấn công chuyển tiếp tín hiệu (relay) (Phụ lục D).
+
+**(Nếu đã có phím I) Bấm I.** "Giả lệnh cắt điện khi không có key": IP bác, đếm vào "Giả lệnh". Chưa có thì bỏ qua, không nhắc.
+
+### 2.4. Cảnh firmware (1–2 phút) (nếu đã có cảnh firmware)
+
+Phím và thông báo ở phần này lấy từ thiết kế §4.3 (cảnh 3), chưa kiểm với code vì cảnh chưa có: kiểm lại khi cảnh xong.
+
+**Bấm 3.**
+
+> "Cập nhật firmware là cửa vào của botnet. Bộ Tư pháp Mỹ tháng 3/2026: bốn botnet nhiễm hơn 3 triệu thiết bị, phần lớn là webcam, đầu ghi hình và router [C-7]. Cloudflare ghi nhận DDoS kỷ lục 31,4 Tbps [C-8]. QCVN 135 (nay được QCVN 11:2026/BCA thay từ 01/07/2026) yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật [C-6]."
+
+- Hãng mã hóa ảnh firmware 256 KB thành các chunk 240 B (§4.3); IP giải mã và xác thực từng chunk, thanh tiến trình đếm chunk.
+- **U** cài bản thật 1.2.0 (§4.3): "Được cài".
+- **F** sửa 1 byte: IP chặn ở đúng chunk đó, camera giữ phiên bản cũ.
+- **R** gửi lại gói 1.1.0 hợp lệ (hạ cấp): tag hợp lệ nhưng phiên bản nằm trong AAD đã được xác thực nên host từ chối.
+- **I** firmware giả không có key: IP chặn ở chunk 0.
+- **Nói thẳng:** key đối xứng dùng chung cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số; IP lo giải mã và kiểm toàn vẹn.
+
+### 2.5. Tổng kết (30 s)
+
+**Bấm 0.** Màn tổng kết: số message IP đã xử lý, số tag khớp thư viện chuẩn, số tấn công bị chặn theo loại, số IV lặp, "0 byte plaintext ra đám mây trong chế độ E2EE", và danh sách chuẩn.
+
+> "Trong buổi này IP đã xử lý n message, tag khớp thư viện chuẩn n trên n, chặn đủ số tấn công như trên màn hình, 0 byte plaintext ra đám mây khi bật E2EE. Đây là số đếm của lần chạy [kit] (hoặc [giả lập] khi chạy giả lập). Cùng một IP này đúng chuẩn của TLS 1.3, QUIC, MLS/RCS, SRTP, MACsec và DLMS [C-15]."
+
+### 2.6. Phụ lục (khi hội đồng hỏi, phím T)
+
+Màn phụ lục có: tài nguyên, timing, ba tầng thông lượng, bảng M1, M2 (nếu đã đo), SAME54, giới hạn của IP. Đọc thẳng từ màn hình; bảng số ở mục 3 có đủ nguồn.
+
+## 3. Bảng số liệu
+
+### 3.1. Số liệu ngoài (Phụ lục C)
+
+| Số | Dùng ở | Nguồn | Ngày nguồn |
+|---|---|---|---|
+| Hơn 800 000 camera lộ hình ở Việt Nam; khoảng 360 000 (45 %) có lỗ hổng | Camera | [C-1] ⏳ | Bộ TT&TT, số liệu đến 05/2024, đăng 08/2024 |
+| Nguyên nhân: mật khẩu yếu hoặc mặc định, không cập nhật, thiết bị rẻ không rõ nguồn gốc | Camera | [C-2] | Công an, qua CafeF 04/2025; cảnh báo tiếp 04/2026 |
+| Quyền xem camera bán theo gói 150 000–800 000 đồng | Camera | [C-3] | Báo chí, 2025 |
+| Nhà thông minh: 29 cuộc tấn công mỗi ngày (năm 2024: 10) | Camera | [C-5] | Bitdefender và NETGEAR, 10/2025 |
+| QCVN 11:2026/BCA, hiệu lực 01/07/2026; yêu cầu 2.2.1 mật mã an toàn cho kênh giao tiếp | Camera, firmware | [C-6] | Trang pháp luật 2025–2026 |
+| QCVN 135: mật mã khi cập nhật, kiểm tra toàn vẹn | Firmware | [C-6] | như trên |
+| Bốn botnet nhiễm hơn 3 triệu thiết bị | Firmware | [C-7] | Bộ Tư pháp Mỹ, 19/03/2026 |
+| DDoS kỷ lục 31,4 Tbps | Firmware | [C-8] | Cloudflare, quý 4/2025, đăng 02/2026 |
+| Ấn Độ thất thoát 15,04 % (năm tài chính 2024-25) | Công tơ | [C-10] | Bộ Điện lực Ấn Độ, 01/2026 |
+| Brazil 2025: 45 TWh phi kỹ thuật, 7,1 % điện năng đưa vào lưới | Công tơ | [C-10] | Báo chí Brazil dẫn ANEEL, 2025 |
+| 1,42 tỷ công tơ thông minh, phủ khoảng 55 % hộ | Công tơ | [C-12] | Transforma Insights, 03/2026 |
+| DLMS Security Suite 0 là AES-GCM-128 | Công tơ | [C-14] ⏳ | SciTePress 2023; Gurux |
+| TLS 1.3, MLS, SRTP, QUIC, MACsec, DLMS dùng AES-128-GCM | Tổng kết | [C-15] | Văn bản chuẩn gốc |
+| Luật Bảo vệ dữ liệu cá nhân, hiệu lực 01/01/2026 | Hỏi đáp | [C-17] | Báo chí, 2025 |
+| Lừa đảo trực tuyến: khoảng 8 000 tỷ đồng năm 2025 | Hỏi đáp | [C-18] | A05, 05/2026 |
+| Messenger mặc định E2EE từ 12/2023; WhatsApp hơn 3 tỷ người dùng (quý 1/2025) | Mở đầu, hỏi đáp | [C-19] | Báo chí, Apple Newsroom |
+| WhatsApp khoảng 100 tỷ tin mỗi ngày, tức khoảng 1,16 triệu tin mỗi giây | Phụ lục, hỏi đáp | [C-20] ⏳ | Meta, 10/2020 |
+| Card mạng mã hóa AES-GCM cho TLS 1.2 và 1.3 | Hỏi đáp | [C-21] | NVIDIA DOCA, NetApp ONTAP (hiện hành) |
+| 21,1 tỷ thiết bị IoT toàn cầu (2025) | Mở đầu | [C-24] | IoT Analytics, 10/2025 |
+
+Ghi chú: 1,16 triệu tin mỗi giây tính từ [C-20]: 100 tỷ chia 86 400 giây.
+
+### 3.2. Số của IP (Phụ lục B và M1)
+
+| Số | Nhãn | Nguồn |
+|---|---|---|
+| 26 551 4LUT (28,5 % của 93 000), 7 191 DFF, 1 / 308 LSRAM | [kit] | [B-1] |
+| 50 MHz, slack +9,809 ns; Fmax khoảng 98 MHz | [kit]; Fmax [ước tính] | [B-2] |
+| Lõi: 1 block 128 bit mỗi clock, 800 MB/s = 6,4 Gbps | [thiết kế], M1 xác nhận | [B-3], [M1] |
+| Engine 8,66 MB/s; `uart12m` 0,823 MB/s; cộng 3,31 ms mỗi lần truyền | [RTL] / [kit] | [B-4] |
+| SAME54: phần mềm 0,807 MB/s; bộ tăng tốc trên chip 14,471 MB/s | [ngoài] | [B-5] |
+| Trần UART 12 Mbaud: 1,2 MB/s mỗi chiều | [thiết kế] | README, mục Window camera |
+| Mỗi message tối đa 240 B (15 block); AAD 16 B | [thiết kế] | §4.1 |
+
+### 3.3. Số đo M1 của lõi AES_GCM [RTL]
+
+Đo bằng `tb_core_latency` (QuestaSim, theo trình tự bắt tay của `aes_gcm_engine`). "Block" là block dữ liệu; "thêm" là clock ngoài các block đó và chưa kể 1 clock cho block AAD.
+
+| Block dữ liệu | AAD | Giữ key (clock, thêm 19) | Nạp lại key (clock, thêm 33) |
+|---|---|---|---|
+| 1 | không | 20 | 34 |
+| 7 | 1 block | 27 | 41 |
+| 8 | 1 block | 28 | 42 |
+| 15 | 1 block | 35 | 49 |
+| 94 | không | 113 | 127 |
+
+- **Lõi nhận 1 block mỗi clock** [M1]: 94 block hơn 1 block đúng +93 clock, cả khi giữ key (113 so với 20) lẫn khi nạp lại key (127 so với 34).
+- **Cách trình bày trên sân khấu:** số giữ key (+19 clock) và số 94 block là số "riêng lõi". Số +33 clock là cái engine hiện tại phải trả, vì engine luôn nạp lại key mỗi message và giới hạn mỗi message ở 15 block.
+- **Tin 100 B** (7 block dữ liệu và 1 block AAD): 41 clock khi nạp lại key (7 + 1 + 33) [M1]; ở 50 MHz [B-2] là 0,82 µs, khoảng 1,22 triệu tin mỗi giây [RTL], **riêng lõi cùng bắt tay nạp key, chưa kể wrapper và UART (engine 8,66 MB/s [B-4])**. Để so: WhatsApp xử lý khoảng 1,16 triệu tin mỗi giây trên toàn hệ thống (số của 10/2020) [C-20]. Số này không nói rằng engine hiện tại nhanh như vậy (engine thật thấp hơn nhiều). Ý chính: 1,16 triệu tin mỗi giây của WhatsApp trải trên hàng tỷ điện thoại, nên mỗi máy chỉ mã hóa rất ít tin mỗi giây và CPU đã có lệnh AES; tốc độ mã hóa không phải điểm nghẽn của E2EE trên điện thoại, và một lõi IP nhỏ cũng không phải yếu tố giới hạn. (Riêng lõi giữ key: 27 clock, khoảng 1,85 triệu tin mỗi giây.)
+
+### 3.4. Số đo trên kit
+
+Điền sau buổi tổng duyệt trên kit (Task 13). Cho tới lúc đó, **không nói** con số nào trong bảng này như số đã đo.
+
+| Cảnh | Chạy | fps | Trễ p95 | Link (% của 1,2 MB/s) | Nhãn | Ngày đo |
+|---|---|---|---|---|---|---|
+| Camera, E2EE bật | kit `uart12m` | chờ đo | chờ đo | chờ đo | [kit] | chờ đo |
+| Camera, E2EE bật | `--sim emu` | chờ đo | chờ đo | chờ đo | [giả lập] | chờ đo |
+| Công tơ | kit `uart12m` | không áp dụng | không áp dụng | chờ đo | [kit] | chờ đo |
+
+Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn công; mỗi tấn công bị chặn 100 % và đếm đúng; log không có IV lặp; số trên màn tổng kết khớp log.
+
+## 4. Câu hỏi khó và cách trả lời
+
+**"Đi hết đường demo, IP chậm hơn bộ tăng tốc của một vi điều khiển rẻ?"** (§4.4)
+- Đúng vậy: engine xử lý 8,66 MB/s [B-4], còn SAME54 đạt 14,47 MB/s [B-5].
+- Cổ chai là wrapper xử lý từng byte và đường UART (0,823 MB/s [B-4]); lõi xử lý 16 byte mỗi clock, 800 MB/s [B-3]. M1 đã đo: 94 block hơn 1 block đúng 93 clock [M1].
+- Sửa wrapper nằm ở P3.
+
+**"Sao không làm E2EE như Messenger?"** (Phụ lục A)
+- E2EE nghĩa là server không giữ khóa, nên đặt IP ở server không làm được E2EE. Messenger đã bật E2EE mặc định từ 12/2023 [C-19].
+- Điện thoại đã có lệnh AES trong CPU, nên IP ở đó thừa. Phần server có làm là TLS, và đã được offload xuống card mạng [C-21].
+- Giá trị thật nằm ở thiết bị chưa có E2EE và không có CPU mạnh: camera, công tơ, đầu ghi.
+
+**"Phát lại thì ai chặn: IP hay phần mềm?"** (§4.2)
+- Gói phát lại có tag hợp lệ nên IP không chặn được; bộ đếm ở host chặn. Gói bị sửa và gói giả do chính IP trả `VERIFY_FAIL`, và IP không nhả plaintext.
+- Bên nhận chỉ ghi nhận bộ đếm sau khi tag đúng, nên gói giả mang bộ đếm lớn không chặn được gói thật về sau.
+
+**"Key đi qua UART thì còn bảo mật gì?"** (§4.2)
+- Key demo đi qua cùng UART và log ghi đầy đủ; trên màn hình key chỉ hiện dạng che. Sản phẩm thật cần kênh nạp khóa riêng (P3).
+
+**"IP có nhận độ dài bất kỳ không?"** (§4.1)
+- Chưa: IP chỉ cho tag đúng chuẩn khi độ dài là bội số 16 B. Showcase đệm 0 ở tầng ứng dụng và đặt độ dài thật trong AAD, nên kẻ tấn công không cắt bớt được. Với gói đã đệm, tag của IP trùng chuẩn GCM, và thư viện chuẩn đọc được gói của IP. Sửa ở P3.
+
+**"Bắt buộc theo luật chưa?"**
+- Quy chuẩn camera QCVN 11:2026/BCA có hiệu lực 01/07/2026 và yêu cầu mật mã an toàn cho kênh giao tiếp [C-6].
+- Luật Bảo vệ dữ liệu cá nhân có hiệu lực 01/01/2026 [C-17]; chúng em không nói luật này bắt buộc mã hóa, vì chưa xác minh được điều khoản đó.
+
+**"Mã hóa có chống được lừa đảo không?"**
+- Không. Mã hóa không ngăn được lừa đảo mạo danh; năm 2025 khoảng 8 000 tỷ đồng bị lừa [C-18]. IP bảo vệ nội dung và tính toàn vẹn của dữ liệu thiết bị, không phải chuyện người dùng bị đánh lừa.
+
+**"Công tơ thật có dùng AES-GCM không?"**
+- Có: DLMS Security Suite 0 là AES-GCM-128 và phần lớn công tơ đạt chứng nhận DLMS UA hỗ trợ suite này, nguồn 2023 [C-14]. Showcase dùng cùng khung SC `0x30`, mã thiết bị cộng bộ đếm làm IV (§4.1), như system title cộng invocation counter của DLMS.
+
+**"Firmware dùng khóa chung thì sao?"** (§4.3, nếu có cảnh firmware)
+- Key đối xứng dùng chung cho cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số.
+
+**"Số trên màn hình là thật hay giả lập?"**
+- Mọi số mang nhãn. [kit] là đo trên bo mạch, [giả lập] là chạy `--sim`, [thiết kế] là số lý thuyết (800 MB/s của lõi [B-3]), [RTL] là đo bằng mô phỏng QuestaSim, [ngoài] là nguồn bên ngoài, [ước tính] là chưa đo (Fmax 98 MHz).
+
+## 5. Danh sách kiểm trước buổi demo
+
+- [ ] `python -m pytest realtime_env/tests -q` xanh.
+- [ ] Chạy thử `showcase --sim model` và `--advanced showcase --sim emu`: các cảnh có hiện, F, R, I, C, D đều có phản hồi.
+- [ ] Trên kit: cổng COM đúng, key mới mỗi lần mở; số 3.4 đã điền, hoặc bảng vẫn ghi "chờ đo" và không nói số đó.
+- [ ] Có sẵn video (`--source`) phòng khi webcam hỏng.
+- [ ] Nhìn lại màn T: M1 hiện đủ (nếu hiện "chưa đo", chạy lại `python -m host.core_latency`).

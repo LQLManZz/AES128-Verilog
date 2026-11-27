@@ -35,7 +35,7 @@ python realtime_env/main.py
 
 ```
 AES-GCM | UART 12 Mbaud | COM12 (kênh D)
- 1 Camera   2 Img   3 Raw text   0 Exit
+ 1 Camera   2 Img   3 Raw text   4 Showcase   0 Exit
 > 1
 Chạy trên [1 FPGA, 2 Sim] (1):
 Độ phân giải WxH (640x480):
@@ -159,6 +159,27 @@ Khi một khung lỗi tag, khung phải hiện `TAG FAIL` rồi `chờ khung I` 
 Bộ đệm cố định 2 khung, khoảng 66 ms ở 30 fps: hai khung bên phải hiện `Đang đệm` cho tới khi đủ, sau đó khung phải phát đều theo fps nguồn. Ở 12 Mbaud đường truyền nhanh hơn camera nên bộ đệm lớn chỉ làm hình trễ thêm. Bộ đệm nằm trong RAM vì chứa khung chưa mã hoá.
 
 Nhấn `q`, `Esc` hoặc nút X để dừng. `--advanced --no-window` chạy không có cửa sổ.
+
+## Showcase
+
+Cửa sổ demo "IP bảo mật trong đời sống": cảnh camera gia đình và cảnh công tơ điện, người xem tự tay tấn công (lật bit, phát lại, chèn gói giả) và thấy IP hoặc bộ đếm chặn. Mỗi cảnh tự tạo key ngẫu nhiên lúc mở, nên không cần `--key`, `--iv`, `--aad`.
+
+```bash
+python realtime_env/main.py showcase
+python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4
+```
+
+Hoặc chọn `4 Showcase` trong menu. `--sim model` chạy không cần kit; `--sim emu` và `--source <video>` (khi không có webcam) cần `--advanced`; `--sim rtl` bị từ chối vì showcase cần thời gian thực.
+
+| Phím | Việc làm |
+|---|---|
+| 1, 2 | Cảnh camera, cảnh công tơ; 3 đến 5 là các cảnh sau, hiện "Sắp có" nếu chưa làm |
+| E | Bật hoặc tắt E2EE (camera) |
+| F, R, I | Lật bit, phát lại, chèn gói giả. Công tơ: C cắt điện, D đóng điện |
+| 0, T | Màn tổng kết, màn phụ lục kỹ thuật |
+| Q, Esc | Thoát |
+
+Kịch bản theo phút, bảng số liệu có nguồn và câu trả lời cho câu hỏi khó nằm trong [docs/showcase.md](docs/showcase.md). Thiết kế đầy đủ: [docs/showcase_design.md](docs/showcase_design.md).
 
 ## Key, IV và AAD
 
