@@ -328,7 +328,7 @@ def test_a_forged_frame_from_the_tap_is_refused_by_the_ip(video):
 
     results, stats, _ = process_hooked(video, tap=tap)
     forged = [result for result in results if result.reason == "Khung giả"]
-    assert len(forged) == 6 and all(result.plain is None for result in forged)
+    assert len(forged) == 6 and all(result.plain is None and not result.refused_by_counter for result in forged)
     assert stats.failed == 6 and stats.frames == 12
 
 
@@ -351,6 +351,7 @@ def test_a_replayed_frame_passes_the_tag_but_is_refused_by_accept(video):
     results, stats, _ = process_hooked(video, tap=tap, accept=accept)
     assert stats.refused == 1 and stats.failed == 0 and stats.frames == 6
     assert [result.reason for result in results if result.plain is None] == ["Phát lại khung cũ"]
+    assert [result.refused_by_counter for result in results if result.plain is None] == [True]
 
 
 def test_next_iv_follows_the_chunks_sent(video):

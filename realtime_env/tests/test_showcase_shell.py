@@ -77,6 +77,31 @@ def test_a_scene_error_is_shown_not_raised(monkeypatch):
     assert healthy.log == ["start", "stop"]
 
 
+def test_a_scene_error_resets_the_link_after_the_scene_stopped(monkeypatch):
+    broken = FakeScene("1", fail=TimeoutError("kit không trả lời"))
+    window = FakeWindow(monkeypatch, [-1, ord("q")])
+    shell.Shell([broken], {}, "kit", on_error=lambda: broken.log.append("reset")).run()
+    assert broken.log == ["start", "stop", "reset"] and window.closed
+
+
+def test_a_failing_reset_is_named_in_the_footer(monkeypatch):
+    def reset():
+        raise OSError("cổng đã đóng")
+
+    FakeWindow(monkeypatch, [])
+    window = shell.Shell([FakeScene("1", fail=TimeoutError("kit không trả lời"))], {}, "kit", on_error=reset)
+    window._enter(0)
+    window.compose()
+    assert "kit không trả lời" in window._error and "resync: cổng đã đóng" in window._error
+
+
+def test_on_exit_runs_once_when_the_window_closes(monkeypatch):
+    exits = []
+    window = FakeWindow(monkeypatch, [ord("q")])
+    shell.Shell([FakeScene("1")], {}, "kit", on_exit=lambda: exits.append(1)).run()
+    assert exits == [1] and window.closed
+
+
 def test_escape_quits_and_closes_the_window(monkeypatch):
     scene = FakeScene("1")
     window = run_keys(monkeypatch, [scene], [27])

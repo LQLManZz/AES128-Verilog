@@ -190,6 +190,9 @@ class ModelChannel:
         responses = gcm_model.simulate(packets)
         return Exchange(responses, time.perf_counter() - started)
 
+    def reset(self) -> None:
+        """Nothing to put back in step: no wire."""
+
     def close(self) -> None:
         pass
 
@@ -210,6 +213,9 @@ class RtlChannel:
         status = f"STATUS 0x{result.statuses[-1]:02X} | " if result.statuses else ""
         return Exchange(result.responses, result.elapsed_s, f"{status}{result.frames} frame, thời gian mô phỏng")
 
+    def reset(self) -> None:
+        """Each run starts a fresh simulation."""
+
     def close(self) -> None:
         pass
 
@@ -228,6 +234,13 @@ class HardwareChannel:
         started = time.perf_counter()
         responses = self._send(self._client, packets, on_chunk)
         return Exchange(responses, time.perf_counter() - started, "thời gian thật")
+
+    def reset(self) -> None:
+        """After a failed exchange: puts the FPGA parser back to idle and drops stale bytes, where the client can."""
+        resync = getattr(self._client, "resync_hardware", None)
+        if resync is not None:
+            resync()
+            run_log.event("port", "resync sau lỗi đường truyền")
 
     def close(self) -> None:
         self._client.close()
@@ -252,6 +265,9 @@ class EmulatedChannel:
         started = time.perf_counter()
         responses = transfer(self._client, packets, on_chunk, self._window)
         return Exchange(responses, time.perf_counter() - started, "thời gian giả lập")
+
+    def reset(self) -> None:
+        """The emulator answers every exchange in full: nothing to resync."""
 
     def close(self) -> None:
         self._client.close()

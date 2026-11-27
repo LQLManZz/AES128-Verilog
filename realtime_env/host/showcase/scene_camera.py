@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import camera, framing, gcm_model, links
+from .. import camera, framing, gcm_model, links, run_log
 from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _GAP, _HEADER_HEIGHT, _METRIC_HEIGHT, _MUTED,
                            _PANEL_HEIGHT, _TEXT, FrameResult, View, load_font)
 from . import attacker, frame, metrics, nonce
@@ -126,17 +126,23 @@ class CameraScene:
         """Counts an attack only when its frame was really refused."""
         if result.plain is None and result.reason in _KIND_OF:
             self._counters.block(_KIND_OF[result.reason])
+            verdict = "BỊ CHẶN (tag đúng, bộ đếm cũ)" if result.refused_by_counter else "TAG FAIL (IP từ chối)"
+            run_log.event("attack", f"camera khung {result.number}, {result.reason}: {verdict}")
         self._view.publish(result)
 
     def _tap(self, encrypted: camera.Encrypted) -> List[camera.Encrypted]:
-        counters = self._counters
-        for message, reply in zip(encrypted.messages, encrypted.replies):
-            standard = gcm_model.run_message(encrypted.key, message.iv, message.aad, message.data)[1]
-            counters.standard_matches += int(standard == reply.tag)
-        counters.ip_messages += len(encrypted.messages)
         for message in encrypted.messages:
-            counters.record_iv(message.iv)
+            self._counters.record_iv(message.iv)
+        items = self._attack(encrypted)
+        # The IP encrypted the frame and decrypts each item; the library checks every tag of the encryption
+        matched = sum(gcm_model.run_message(encrypted.key, message.iv, message.aad, message.data)[1] == reply.tag
+                      for message, reply in zip(encrypted.messages, encrypted.replies))
+        self._counters.add_messages(ip=len(encrypted.messages) + sum(len(item.messages) for item in items),
+                                    checked=len(encrypted.messages), matched=matched)
+        return items
 
+    def _attack(self, encrypted: camera.Encrypted) -> List[camera.Encrypted]:
+        """What the attacker sends on in place of the frame."""
         now = time.monotonic()
         old = self._recorder.older_than(self._replay_after_s, now)
         kind = self._attacks.take()
@@ -161,6 +167,7 @@ class CameraScene:
         """Runs only after the tag passed, so only a good frame moves the window on."""
         counter = int.from_bytes(encrypted.messages[0].iv[8:], "big")
         if not self._window.check(frame.CAMERA, counter):
+            run_log.event("attack", f"camera IV {encrypted.messages[0].iv.hex()}: bộ đếm {counter} đã dùng, bỏ khung")
             return REPLAY
         self._window.commit(frame.CAMERA, counter)
         return None
@@ -181,12 +188,13 @@ class CameraScene:
         rate = self.stats.recent(_RECENT_S).mbps * 1e6
         blocked = self._counters.blocked_snapshot()
         origin = self._origin
-        return (f"Link {metrics.percent_of(rate, metrics.UART_BYTES_PER_S):.1f}% của 1,2 MB/s {origin}   "
-                f"Lõi IP {metrics.percent_of(rate, metrics.CORE_BYTES_PER_S):.3f}% của 800 MB/s [thiết kế]   "
+        link, core = (metrics.percent_of(rate, capacity) for capacity in (metrics.UART_BYTES_PER_S,
+                                                                          metrics.CORE_BYTES_PER_S))
+        return (f"Link {metrics.vn(link, 1)}% của 1,2 MB/s {origin}   "
+                f"Lõi IP {metrics.vn(core, 3)}% của 800 MB/s [thiết kế]   "
                 f"Chặn {origin}: lật bit {blocked.get('flip', 0)}, phát lại {blocked.get('replay', 0)}, "
                 f"khung giả {blocked.get('inject', 0)}   "
-                f"Tag khớp thư viện chuẩn {origin}: {self._counters.standard_matches}/"
-                f"{self._counters.ip_messages} message")
+                f"Tag khớp thư viện chuẩn {origin}: {self._counters.matched}/{self._counters.checked} message")
 
     def _metrics_strip(self, width: int) -> np.ndarray:
         now = time.perf_counter()

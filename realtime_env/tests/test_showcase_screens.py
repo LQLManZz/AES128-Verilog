@@ -75,6 +75,19 @@ def test_summary_counts_blocked_attacks_and_repeated_ivs():
     assert "Tấn công bị chặn: 2" in lines and "IV lặp: 0" in lines
 
 
+def test_summary_compares_matched_with_checked_not_with_every_ip_message():
+    counters = metrics.Counters()
+    counters.add_messages(ip=3289, checked=12, matched=12)
+    lines = screens.summary_lines(counters)
+    assert "Tag khớp thư viện chuẩn: 12/12 message" in lines
+    assert "Message IP đã xử lý (mã hóa + giải mã): 3289" in lines
+
+
+def test_summary_labels_the_plaintext_line_as_true_by_design():
+    lines = screens.summary_lines(metrics.Counters())
+    assert "0 byte plaintext ra đám mây trong chế độ E2EE [thiết kế]" in lines
+
+
 def test_summary_has_a_line_per_attack_kind_and_the_standards():
     counters = metrics.Counters()
     counters.block("flip")

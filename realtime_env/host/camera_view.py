@@ -47,6 +47,9 @@ def load_font(size: int):
     return ImageFont.load_default(size)
 
 
+COUNTER_NOTE = "IP xác thực IV, so bộ đếm ở host"  # Under a frame `accept` refused
+
+
 @dataclass
 class FrameResult:
     number: int
@@ -57,6 +60,7 @@ class FrameResult:
     key_frame: bool = True
     waiting: bool = False  # Tag passed, but H.264 waits for a key frame after an earlier failure
     reason: str = ""  # Why a frame with no plaintext was blocked, such as an attack label or a replay
+    refused_by_counter: bool = False  # The tag passed and `accept` refused it (a replay): no plaintext either
 
 
 class Backlog(NamedTuple):
@@ -134,6 +138,7 @@ class View:
         self._delay_s: Optional[float] = None
         self._failed_number = 0
         self._failed_reason = ""
+        self._failed_by_counter = False
         self._failed_until = 0.0
         self._filled = 0
         self._text_at = 0.0
@@ -159,6 +164,7 @@ class View:
             if result.plain is None:
                 self._failed_number = result.number
                 self._failed_reason = result.reason
+                self._failed_by_counter = result.refused_by_counter
                 self._failed_until = now + _FAIL_HOLD_S
                 self._text_at = 0.0  # The numbers must not keep saying PASS beside a failed frame
         del self._cipher_tail[:-_CIPHER_TAIL]
@@ -188,11 +194,14 @@ class View:
             return self._plain, _GOOD if self._shown else _CARD
         panel = np.full((self._panel[1], self._panel[0], 3), _FAIL_PANEL, dtype=np.uint8)
         middle = (self._panel[0] // 2, self._panel[1] // 2)
-        blocked = self._failed_reason and not (self._waiting and now >= self._failed_until)
-        self._write(panel, (middle[0], middle[1] - 22), "BỊ CHẶN" if blocked else "TAG FAIL", 34, _TEXT, "mm")
-        detail = self._failed_reason if blocked else (
-            "chờ khung I" if self._waiting and now >= self._failed_until else "không xuất plaintext")
+        waiting = self._waiting and now >= self._failed_until
+        # The IP refuses a bad tag (TAG FAIL); a replay has a good tag and only the host's counter check stops it
+        by_counter = self._failed_by_counter and not waiting
+        self._write(panel, (middle[0], middle[1] - 22), "BỊ CHẶN" if by_counter else "TAG FAIL", 34, _TEXT, "mm")
+        detail = "chờ khung I" if waiting else (self._failed_reason or "không xuất plaintext")
         self._write(panel, (middle[0], middle[1] + 20), f"Khung {self._failed_number}: {detail}", 15, _TEXT, "mm")
+        if by_counter:
+            self._write(panel, (middle[0], middle[1] + 44), COUNTER_NOTE, 15, _TEXT, "mm")
         return panel, _BAD
 
     @staticmethod

@@ -3,7 +3,7 @@ import json
 import pytest
 from PIL import Image
 
-from host import gcm_model, image_io, links, packet_file
+from host import gcm_model, image_io, links, packet_file, run_log
 from host.cli import main
 
 KEY = "00112233445566778899aabbccddeeff" * 2
@@ -270,6 +270,44 @@ def test_model_channel_answers_like_gcm_model():
 def test_showcase_refuses_rtl(capsys):
     assert main(["--advanced", "showcase", "--sim", "rtl"]) == 1
     assert "Showcase cần thời gian thực" in capsys.readouterr().out
+
+
+class FakeClient:
+    def __init__(self, resync=True):
+        self.resyncs = 0
+        if resync:
+            self.resync_hardware = lambda: setattr(self, "resyncs", self.resyncs + 1)
+
+
+def test_a_hardware_channel_resyncs_its_client_on_reset():
+    client = FakeClient()
+    links.HardwareChannel("uart", client, lambda *_: []).reset()
+    assert client.resyncs == 1
+
+
+def test_reset_is_safe_on_every_channel_without_a_resync():
+    links.HardwareChannel("fx2", FakeClient(resync=False), lambda *_: []).reset()
+    links.ModelChannel().reset()
+    links.EmulatedChannel(links.LINKS["uart12m"], FakeClient(resync=False), 1).reset()
+
+
+def test_the_showcase_resets_the_link_after_a_scene_error_and_logs_the_summary(monkeypatch, tmp_path):
+    from host.showcase import shell
+    shells = []
+    resets = []
+    monkeypatch.setattr(shell.Shell, "run", lambda self: shells.append(self))
+    monkeypatch.setattr(links.ModelChannel, "reset", lambda self: resets.append(1))
+    assert main(["showcase", "--sim", "model"]) == 0
+    window = shells[0]
+    window._on_error()
+    assert resets == [1]
+    run_log.start(tmp_path, "showcase", "uart12m")
+    try:
+        window._on_exit()
+    finally:
+        run_log.finish()
+    text = next(tmp_path.glob("*.log")).read_text(encoding="utf-8")
+    assert "INFO    summary  Tag khớp thư viện chuẩn: 0/0 message" in text and "summary  IV lặp: 0" in text
 
 
 def test_showcase_opens_five_scenes_on_the_model(monkeypatch):

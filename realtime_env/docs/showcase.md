@@ -5,7 +5,7 @@ Tài liệu cho buổi demo "IP bảo mật trong đời sống" (P0 xong trư�
 **Cách đọc số hiệu nguồn:**
 - **[C-n]** là dòng n của Phụ lục C trong `showcase_design.md` (số liệu đã rà soát nguồn). Dòng ⏳ là nguồn cũ hơn 2 năm: khi nói phải nêu năm.
 - **[B-n]** là dòng n của bảng Phụ lục B (hồ sơ IP): 1 tài nguyên, 2 clock, 3 lõi, 4 engine và `uart12m`, 5 SAME54, 6 Xiphera, 7 chỗ trống trên chip.
-- **[M1]** là bảng clock mỗi message của lõi, đo bằng QuestaSim: `output/showcase/measurements.json`, khóa `m1`.
+- **[M1]** là bảng clock mỗi message của lõi, đo bằng QuestaSim: `output/showcase/measurements.json`, khóa `m1`. File này nằm trong `.gitignore`: chép nó sang máy demo, nếu không màn phụ lục ghi "M1: chưa đo" và "M2: chưa đo" (số đo vẫn có ở mục 3 của tài liệu này).
 - **§n** là mục n của `showcase_design.md`; số lấy từ thiết kế, không phải số đo.
 - Nhãn trên màn hình: [kit], [giả lập], [RTL], [thiết kế], [PC], [ngoài], [ước tính]. Khi chạy với `--sim`, số trên màn hình mang nhãn [giả lập]: nói rõ "đây là giả lập", không nói là kit.
 
@@ -23,7 +23,7 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 - **Không có webcam:** thêm `--advanced --source <video>`; video được phát lặp ở nhịp của chính nó. `--camera-index N` chọn webcam khác (cũng cần `--advanced`).
 - **`--sim rtl` bị từ chối:** `Showcase cần thời gian thực: dùng --sim emu hoặc model`.
 - **Key:** mỗi cảnh tự tạo key ngẫu nhiên lúc mở showcase; không cần đưa `--key`, `--iv`, `--aad`. Không dùng `--mono` (§4.2).
-- **Log:** mỗi lần chạy ghi một file trong `logs/` (README, mục Log). Màn tổng kết phải khớp log.
+- **Log:** mỗi lần chạy ghi một file trong `logs/` (README, mục Log). Showcase ghi một dòng `EVENT` cho mỗi chỉ số và lệnh của công tơ (kèm bộ đếm, IV và kết quả), mỗi kết quả firmware (khoảng bộ đếm, IV đầu), mỗi tấn công camera bị chặn, và khi đóng cửa sổ chép màn tổng kết vào các dòng `INFO summary`. Từ đó kiểm được: không IV nào lặp, và màn tổng kết khớp log.
 
 ### Bảng phím
 
@@ -37,13 +37,14 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 | T | Màn phụ lục kỹ thuật (bấm lần nữa để đóng) |
 | Q, Esc | Thoát |
 
-| Phím trong cảnh | Camera (1) | Công tơ (2) |
-|---|---|---|
-| E | Bật hoặc tắt E2EE | không dùng |
-| F | Lật 1 bit khung hiện tại | Sửa chỉ số kế tiếp trên đường truyền |
-| R | Phát lại khung cũ khoảng 5 giây trước | Phát lại lệnh "CẮT ĐIỆN" đã bắt được |
-| I | Chèn khung giả | Giả lệnh cắt điện khi không có key: IP từ chối, đếm vào "Giả lệnh" |
-| C, D | không dùng | Gửi lệnh "CẮT ĐIỆN" và "ĐÓNG ĐIỆN" |
+| Phím trong cảnh | Camera (1) | Công tơ (2) | Firmware (3) |
+|---|---|---|---|
+| E | Bật hoặc tắt E2EE | không dùng | không dùng |
+| U | không dùng | không dùng | Cài bản thật 1.2.0 |
+| F | Lật 1 bit khung hiện tại | Sửa chỉ số kế tiếp trên đường truyền | Sửa 1 byte ở chunk giữa gói |
+| R | Phát lại khung cũ khoảng 5 giây trước | Phát lại lệnh "CẮT ĐIỆN" đã bắt được | Gửi lại gói 1.1.0 cũ (hạ cấp) |
+| I | Chèn khung giả | Giả lệnh cắt điện khi không có key: IP từ chối, đếm vào "Giả lệnh" | Firmware giả không có key |
+| C, D | không dùng | Gửi lệnh "CẮT ĐIỆN" và "ĐÓNG ĐIỆN" | không dùng |
 
 Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh chân trang báo "Bật E2EE trước (phím E)" nếu quên. Phím R của camera báo "Chưa có khung cũ để phát lại" nếu bấm trong khoảng 5 giây đầu sau khi bật E2EE. Phím R của công tơ báo "Chưa bắt được lệnh cắt điện nào để phát lại" nếu chưa từng bấm C.
 
@@ -54,7 +55,7 @@ Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh ch�
 | Mở đầu | 30 s | (cửa sổ đang ở cảnh 1) | Chưa bấm gì |
 | Camera | 3 phút | 1, E, F, R, I | P0 |
 | Công tơ | 2–3 phút | 2, C, D, F, R, I | P0; giả lệnh (I) là phần P1, đã có trong code |
-| Firmware | 1–2 phút | 3, U, F, R, I | Cảnh P1 |
+| Firmware | 1–2 phút | 3, F, U, R, I | Cảnh P1; F trước U để thông báo là "giữ 1.1.0" |
 | Tổng kết | 30 s | 0 | |
 | Phụ lục | khi hội đồng hỏi | T | Không nằm trong thời lượng |
 
@@ -79,19 +80,19 @@ Lời nói dưới đây là gợi ý; đoạn trong ngoặc kép là câu mang 
 
 > "Bật E2EE: kẻ ở giữa chỉ thấy các ô nhiễu này. Mỗi khung H.264 được IP mã hóa AES-GCM-128, rồi lại đưa qua IP để giải mã và kiểm tag. Một nhà thông minh trung bình chịu 29 cuộc tấn công mỗi ngày, so với 10 cuộc năm 2024 [C-5]."
 
-**Chỉ vào các ô số đo.** Hai ô `Xử lý` (fps) và `Trễ p95` nằm trong các thẻ số của cửa sổ camera. Dải số ở đáy (cập nhật mỗi 0,25 s) có `Link x% của 1,2 MB/s`, `Lõi IP x% của 800 MB/s [thiết kế]`, số tấn công bị chặn theo loại và `Tag khớp thư viện chuẩn n/m message`.
+**Chỉ vào các ô số đo.** Hai ô `Xử lý` (fps) và `Trễ p95` nằm trong các thẻ số của cửa sổ camera. Dải số ở đáy (cập nhật mỗi 0,25 s) có `Link x% của 1,2 MB/s`, `Lõi IP x% của 800 MB/s [thiết kế]`, số tấn công bị chặn theo loại và `Tag khớp thư viện chuẩn n/m message`: m là số message IP mã hóa đã được thư viện chuẩn tính lại tag, n là số khớp (phải bằng m). Số thập phân viết dấu phẩy.
 
 > "Dải số này đọc từ chính đường truyền. Đường UART là 1,2 MB/s; lõi IP là 800 MB/s [B-3], nên ngay cả khi đường UART đầy, lõi mới dùng 0,15 % công suất; con số thật hiện ngay trên màn hình. Và mỗi tag IP tính đều được so với thư viện chuẩn: n trên n khớp."
 
-**Bấm F (lật 1 bit).** Footer "Đã gửi: lật 1 bit"; khung phải chuyển đỏ "BỊ CHẶN", lý do "Lật 1 bit", sau đó "chờ khung I" cho tới khi có khung IDR.
+**Bấm F (lật 1 bit).** Footer "Đã gửi: lật 1 bit"; khung phải chuyển đỏ "TAG FAIL", dòng dưới "Khung n: Lật 1 bit", sau đó "chờ khung I" cho tới khi có khung IDR.
 
 > "Em lật đúng một bit của khung đang bay. IP tính tag khác đi và báo `VERIFY_FAIL`, không nhả plaintext. Khung H.264 phụ thuộc nhau nên hình chờ khung I kế tiếp."
 
-**Bấm R (phát lại)**, khoảng 5 giây sau khi bật E2EE (§4.3).
+**Bấm R (phát lại)**, khoảng 5 giây sau khi bật E2EE (§4.3). Khung phải đỏ "BỊ CHẶN", dòng dưới "Khung n: Phát lại khung cũ" và "IP xác thực IV, so bộ đếm ở host".
 
 > "Giờ em chèn lại một khung cũ nguyên vẹn. Khung này tag hoàn toàn hợp lệ, nên IP không phân biệt được. Việc chặn do bộ đếm: bên nhận chỉ nhận bộ đếm lớn hơn bộ đếm cuối. Nói thẳng: IP xác thực IV, việc so bộ đếm làm ở host."
 
-**Bấm I (khung giả).** Khung phải đỏ "BỊ CHẶN", lý do "Khung giả".
+**Bấm I (khung giả).** Khung phải đỏ "TAG FAIL", dòng dưới "Khung n: Khung giả". "BỊ CHẶN" chỉ dành cho khung tag đúng mà bộ đếm chặn (phát lại); khung IP bác tag luôn là "TAG FAIL".
 
 > "Khung giả với tag ngẫu nhiên: IP bác. Bộ đếm chặn lại tấn công phát lại, tag chặn tấn công sửa và giả. Số tấn công bị chặn theo từng loại hiện ngay trên dải số."
 
@@ -108,6 +109,7 @@ Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/0
 - Nói "Công ty điện lực", không nói tên thương hiệu. Không nói "EVN" trên sân khấu.
 - Chỉ vào dải hex ở thẻ giữa: "Kẻ nghe lén chỉ thấy ciphertext và tag."
 - Chỉ vào thẻ phải: "Tiền điện: x đ [ước tính]. Giá minh họa 2 500 đồng/kWh." (§4.3)
+- Nhãn: số kWh trên công tơ là [giả lập] (cảnh tự cộng 0,25 kWh mỗi giây, cả khi chạy trên kit); head-end mở chỉ số bằng thư viện chuẩn trên máy tính nên ghi [PC]. Phần chạy trên kit là IP niêm phong chỉ số và xác thực lệnh.
 
 **Bấm F.** Footer "Kẻ tấn công sẽ sửa chỉ số kế tiếp"; trong giây kế tiếp dòng đỏ trên đường truyền và thẻ phải ghi "Head-end từ chối: chỉ số bị sửa".
 
@@ -128,28 +130,28 @@ Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/0
 
 ### 2.4. Cảnh firmware (1–2 phút)
 
-Phím và thông báo dưới đây đã kiểm với `scene_firmware.py`. Mỗi phím cài chờ vài giây trên kit (cả ảnh đi qua IP, cửa sổ đứng trong lúc đó); thanh tiến trình chỉ nhảy lên 100 % khi xong ở `--sim model`.
+Phím và thông báo dưới đây đã kiểm với `scene_firmware.py`. Mỗi phím cài chờ vài giây trên kit (cả ảnh đi qua IP, cửa sổ đứng trong lúc đó). Thanh tiến trình không chạy dần trên kênh nào (kit, `--sim emu` hay `--sim model`): cửa sổ không vẽ lại trong lúc IP mở gói, nên thanh nhảy thẳng lên 100 % khi xong. Bấm theo thứ tự 3 → F → U → R → I.
 
 **Bấm 3.**
 
 > "Cập nhật firmware là cửa vào của botnet. Bộ Tư pháp Mỹ tháng 3/2026: bốn botnet nhiễm hơn 3 triệu thiết bị, phần lớn là webcam, đầu ghi hình và router [C-7]. Cloudflare ghi nhận DDoS kỷ lục 31,4 Tbps [C-8]. QCVN 135 (nay được QCVN 11:2026/BCA thay từ 01/07/2026) yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật [C-6]."
 
 - Hãng niêm phong ảnh firmware 256 KB thành 1 093 chunk 240 B bằng thư viện chuẩn; AAD mỗi chunk gồm kiểu máy, phiên bản, số thứ tự chunk và tổng chunk (§4.3). IP mở cả gói trong một lượt; máy chỉ cài khi mọi tag đúng, số thứ tự đủ và liên tục, và phiên bản mới hơn. Thẻ phải của màn hình có thanh tiến trình (số chunk IP đã mở) và phiên bản đang chạy, bắt đầu ở 1.1.0.
+- **F** sửa 1 byte ở chunk giữa gói (chunk 546), trước khi cài bản mới: "IP từ chối chunk 546: giữ 1.1.0"; đếm vào "fw_modified".
 - **U** cài bản thật: "Đã cài 1.2.0".
-- **F** sửa 1 byte ở chunk giữa gói (chunk 546): "IP từ chối chunk 546: giữ 1.1.0"; đếm vào "fw_modified".
 - **R** gửi lại gói 1.1.0 hợp lệ đã bắt lúc mở cảnh (bấm sau U): "Tag hợp lệ nhưng phiên bản cũ hơn: từ chối hạ cấp", vì phiên bản nằm trong AAD đã được xác thực; đếm vào "fw_downgrade".
 - **I** firmware giả không có key (dữ liệu và tag ngẫu nhiên): "IP từ chối firmware giả ở chunk 0"; đếm vào "fw_fake".
 - **Nói thẳng:** key đối xứng dùng chung cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số; IP lo giải mã và kiểm toàn vẹn.
 
 ### 2.5. Tổng kết (30 s)
 
-**Bấm 0.** Màn tổng kết: số message IP đã xử lý, số tag khớp thư viện chuẩn, số tấn công bị chặn theo loại, số IV lặp, "0 byte plaintext ra đám mây trong chế độ E2EE", và danh sách chuẩn.
+**Bấm 0.** Màn tổng kết: "Message IP đã xử lý (mã hóa + giải mã)", "Tag khớp thư viện chuẩn: n/m message" (m là số message mà IP và thư viện chuẩn cùng xử lý ở hai đầu: tag camera, chỉ số công tơ, lệnh của head-end, chunk firmware của hãng; gói bị kẻ tấn công sửa hay bịa không tính vào m), số tấn công bị chặn theo loại, số IV lặp, "0 byte plaintext ra đám mây trong chế độ E2EE [thiết kế]" (đúng theo cách dựng, không phải số đếm), và danh sách chuẩn.
 
-> "Trong buổi này IP đã xử lý n message, tag khớp thư viện chuẩn n trên n, chặn đủ số tấn công như trên màn hình, 0 byte plaintext ra đám mây khi bật E2EE. Đây là số đếm của lần chạy [kit] (hoặc [giả lập] khi chạy giả lập). Cùng một IP này đúng chuẩn của TLS 1.3, QUIC, MLS/RCS, SRTP, MACsec và DLMS [C-15]."
+> "Trong buổi này IP đã xử lý n message, tag khớp thư viện chuẩn m trên m, chặn đủ số tấn công như trên màn hình. Đây là số đếm của lần chạy [kit] (hoặc [giả lập] khi chạy giả lập). Và theo thiết kế, ở chế độ E2EE không byte plaintext nào ra đám mây. Cùng một IP này đúng chuẩn của TLS 1.3, QUIC, MLS/RCS, SRTP, MACsec và DLMS [C-15]."
 
 ### 2.6. Phụ lục (khi hội đồng hỏi, phím T)
 
-Màn phụ lục có: tài nguyên, timing, ba tầng thông lượng, bảng M1, M2 (nếu đã đo), SAME54, giới hạn của IP. Đọc thẳng từ màn hình; bảng số ở mục 3 có đủ nguồn.
+Màn phụ lục có: tài nguyên, timing, ba tầng thông lượng, bảng M1, M2 (nếu đã đo), SAME54, giới hạn của IP. M1 và M2 đọc từ `output/showcase/measurements.json`; file này không có trong git, nhớ chép sang máy demo. Đọc thẳng từ màn hình; bảng số ở mục 3 có đủ nguồn.
 
 ## 3. Bảng số liệu
 

@@ -420,10 +420,16 @@ def build_showcase(args: argparse.Namespace, channel):
     scenes[2] = scene_firmware.FirmwareScene(channel, counters)
     size = (shell.WIDTH, shell.SCENE_HEIGHT)
     source = "kit" if args.sim is None else "giả lập"
+
+    def log_summary() -> None:  # So the summary screen can be checked against the events in the log
+        for line in screens.summary_lines(counters, source):
+            if line:
+                run_log.info("summary", line)
+
     return shell.Shell(scenes, {
         "0": lambda: screens.draw_lines("Tổng kết", screens.summary_lines(counters, source), size),
         "t": lambda: screens.draw_lines("Phụ lục kỹ thuật", screens.appendix_lines(metrics.load_measurements()), size),
-    }, channel.label)
+    }, channel.label, on_error=channel.reset, on_exit=log_summary)
 
 
 def showcase_mode(args: argparse.Namespace) -> int:

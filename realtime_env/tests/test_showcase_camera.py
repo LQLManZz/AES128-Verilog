@@ -5,8 +5,8 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 import numpy as np  # noqa: E402
 
-from host import gcm_model, links, protocol  # noqa: E402
-from host.showcase import metrics, scene_camera  # noqa: E402
+from host import gcm_model, links, protocol, run_log  # noqa: E402
+from host.showcase import metrics, scene_camera, scene_firmware, scene_meter  # noqa: E402
 
 SIZE = (64, 48)
 
@@ -65,7 +65,7 @@ def test_attacks_are_blocked_and_counted(video):
             "Đã gửi: lật 1 bit", "Đã gửi: phát lại khung cũ", "Đã gửi: khung giả"]
         wait_until(lambda: counters.total_blocked >= 3)
         assert counters.blocked == {"flip": 1, "replay": 1, "inject": 1}
-        assert counters.standard_matches > 0 and counters.duplicate_ivs == 0
+        assert counters.matched == counters.checked > 0 and counters.duplicate_ivs == 0
     finally:
         scene.stop()
 
@@ -103,3 +103,66 @@ def test_ivs_keep_rising_after_turning_e2ee_off_and_on(video, monkeypatch):
         scene.stop()
     counters = [int.from_bytes(iv[8:], "big") for iv in sent]
     assert counters == sorted(counters) and len(set(sent)) == len(sent)
+
+
+def test_one_set_of_counters_for_all_scenes_keeps_every_checked_message_matched(video):
+    counters = metrics.Counters()
+    scene = make_scene(video, counters)
+    scene.start()
+    try:
+        scene.on_key("e")
+        wait_until(lambda: scene.stats.frames >= 2)
+        scene.on_key("f")
+        wait_until(lambda: counters.total_blocked >= 1)
+    finally:
+        scene.stop()
+    meter = scene_meter.MeterScene(links.ModelChannel(), counters)
+    meter.tick()
+    meter.on_key("f")
+    meter.tick()
+    meter.on_key("c")
+    meter.on_key("r")
+    meter.on_key("i")
+    firmware = scene_firmware.FirmwareScene(links.ModelChannel(), counters, image_bytes=2400)
+    for key in "furi":
+        firmware.on_key(key)
+    assert counters.checked > 0 and counters.matched == counters.checked
+    assert counters.ip_messages > counters.checked  # Decrypts and attacked messages are not checks
+
+
+def test_the_ip_decrypts_are_counted_as_well(video):
+    counters = metrics.Counters()
+    scene = make_scene(video, counters)
+    scene.start()
+    try:
+        scene.on_key("e")
+        wait_until(lambda: scene.stats.frames >= 2)
+    finally:
+        scene.stop()
+    assert counters.ip_messages == 2 * counters.checked  # Each message: encrypted, then decrypted, by the IP
+
+
+def test_the_strip_writes_decimals_the_vietnamese_way(video):
+    scene = make_scene(video)
+    scene.stats.record(1.0, 600_000)
+    text = scene._numbers()
+    assert "% của 1,2 MB/s" in text and "." not in text.replace("1,2 MB/s", "")
+
+
+def test_attack_verdicts_go_to_the_run_log(video, tmp_path):
+    counters = metrics.Counters()
+    scene = make_scene(video, counters)
+    run_log.start(tmp_path, "showcase", "uart12m")
+    scene.start()
+    try:
+        scene.on_key("e")
+        wait_until(lambda: scene.stats.frames >= 2)
+        for key in "fri":
+            scene.on_key(key)
+        wait_until(lambda: counters.total_blocked >= 3)
+    finally:
+        scene.stop()
+        run_log.finish()
+    text = next(tmp_path.glob("*.log")).read_text(encoding="utf-8")
+    assert "Lật 1 bit: TAG FAIL (IP từ chối)" in text and "Khung giả: TAG FAIL (IP từ chối)" in text
+    assert "Phát lại khung cũ: BỊ CHẶN (tag đúng, bộ đếm cũ)" in text and "đã dùng, bỏ khung" in text

@@ -305,10 +305,37 @@ def test_numbers_are_drawn_with_no_frame_in_the_window(view, stats):
 
 
 def test_a_refused_frame_names_its_reason(view, stats):
-    view.publish(FrameResult(1, bytes(64), None, reason="Phát lại khung cũ"))
+    view.publish(FrameResult(1, bytes(64), None, reason="Phát lại khung cũ", refused_by_counter=True))
     view.compose(None, stats, 0)
     assert (third_panel(view) == camera_view._FAIL_PANEL).all(axis=2).mean() > 0.5
     assert view._failed_reason == "Phát lại khung cũ"
+
+
+def written(view, monkeypatch):
+    texts = []
+    original = view._write
+
+    def record(image, position, text, *args, **kwargs):
+        texts.append(text)
+        return original(image, position, text, *args, **kwargs)
+
+    monkeypatch.setattr(view, "_write", record)
+    return texts
+
+
+def test_a_frame_the_ip_refused_says_tag_fail_with_the_attack(view, stats, monkeypatch):
+    texts = written(view, monkeypatch)
+    view.publish(FrameResult(3, bytes(64), None, reason="Khung giả"))
+    view.compose(None, stats, 0)
+    assert "TAG FAIL" in texts and "Khung 3: Khung giả" in texts and "BỊ CHẶN" not in texts
+
+
+def test_a_frame_the_counter_refused_says_blocked_and_where_the_check_runs(view, stats, monkeypatch):
+    texts = written(view, monkeypatch)
+    view.publish(FrameResult(4, bytes(64), None, reason="Phát lại khung cũ", refused_by_counter=True))
+    view.compose(None, stats, 0)
+    assert "BỊ CHẶN" in texts and "Khung 4: Phát lại khung cũ" in texts
+    assert "IP xác thực IV, so bộ đếm ở host" in texts and "TAG FAIL" not in texts
 
 
 def test_labels_replace_the_three_captions():

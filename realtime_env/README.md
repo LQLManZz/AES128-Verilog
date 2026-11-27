@@ -162,7 +162,7 @@ Nhấn `q`, `Esc` hoặc nút X để dừng. `--advanced --no-window` chạy kh
 
 ## Showcase
 
-Cửa sổ demo "IP bảo mật trong đời sống": cảnh camera gia đình và cảnh công tơ điện, người xem tự tay tấn công (lật bit, phát lại, chèn gói giả) và thấy IP hoặc bộ đếm chặn. Mỗi cảnh tự tạo key ngẫu nhiên lúc mở, nên không cần `--key`, `--iv`, `--aad`.
+Cửa sổ demo "IP bảo mật trong đời sống": cảnh camera gia đình, công tơ điện và cập nhật firmware, người xem tự tay tấn công (lật bit, phát lại, chèn gói giả) và thấy IP hoặc bộ đếm chặn. Mỗi cảnh tự tạo key ngẫu nhiên lúc mở, nên không cần `--key`, `--iv`, `--aad`.
 
 ```bash
 python realtime_env/main.py showcase
@@ -173,13 +173,14 @@ Hoặc chọn `4 Showcase` trong menu. `--sim model` chạy không cần kit; `-
 
 | Phím | Việc làm |
 |---|---|
-| 1, 2 | Cảnh camera, cảnh công tơ; 3 đến 5 là các cảnh sau, hiện "Sắp có" nếu chưa làm |
+| 1, 2, 3 | Cảnh camera, công tơ, firmware; 4 và 5 (lưu trữ, cuộc gọi) hiện "Sắp có" |
 | E | Bật hoặc tắt E2EE (camera) |
 | F, R, I | Lật bit, phát lại, chèn gói giả. Công tơ: C cắt điện, D đóng điện |
+| U, F, R, I | Firmware: cài bản thật, sửa 1 byte, gửi lại bản cũ, firmware giả (bấm F trước U) |
 | 0, T | Màn tổng kết, màn phụ lục kỹ thuật |
 | Q, Esc | Thoát |
 
-Kịch bản theo phút, bảng số liệu có nguồn và câu trả lời cho câu hỏi khó nằm trong [docs/showcase.md](docs/showcase.md). Thiết kế đầy đủ: [docs/showcase_design.md](docs/showcase_design.md).
+Màn phụ lục đọc M1 và M2 từ `output/showcase/measurements.json`, file không có trong git: chép sang máy demo. Kịch bản theo phút, bảng số liệu có nguồn và câu trả lời cho câu hỏi khó nằm trong [docs/showcase.md](docs/showcase.md). Thiết kế đầy đủ: [docs/showcase_design.md](docs/showcase_design.md).
 
 ## Key, IV và AAD
 

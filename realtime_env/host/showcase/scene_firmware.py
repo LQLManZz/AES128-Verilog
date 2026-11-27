@@ -10,12 +10,12 @@ Synchronous: a 256 KB image is about 1100 chunks, so on the kit the window waits
 
 import dataclasses
 import os
-from typing import List, Optional, Tuple
+from typing import Collection, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import links
+from .. import links, run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, load_font
 from . import attacker, frame, metrics, nonce
 from .shell import SCENE_HEIGHT, WIDTH
@@ -59,6 +59,7 @@ class FirmwareScene:
         self._wire: List[Tuple[str, bool]] = []
         self._progress = (0, 0)  # Chunks the IP has opened, and the chunks in the package
         self._result, self._result_ok = "", True
+        self._sent = ""  # What the last exchange carried, for the run log
         self._image: Optional[np.ndarray] = None  # Redrawn only when something changed: Pillow text is slow
         self._fonts = {size: load_font(size) for size in (15, 19, 34)}
         self.installed = OLD
@@ -88,13 +89,21 @@ class FirmwareScene:
     def _on_chunk(self, done: int) -> None:
         self._progress = (done, self._progress[1])
 
-    def _open(self, package: List[frame.Sealed]) -> Optional[int]:
-        """Has the IP open every chunk. The index of the first one it refuses, or None."""
+    def _open(self, package: List[frame.Sealed], forged: Collection[int] = ()) -> Optional[int]:
+        """Has the IP open every chunk. The index of the first one it refuses, or None.
+
+        `forged` lists the chunks the attacker changed or made up; every other chunk the vendor sealed with the
+        standard library, so each VERIFY_PASS of one is a match between the IP and the library."""
         self._progress = (0, len(package))
         plains = frame.open_ip_many(self._channel, self._key, package, self._on_chunk)
-        self._counters.ip_messages += len(package)
+        genuine = [plain for k, plain in enumerate(plains) if k not in forged]
+        self._counters.add_messages(ip=len(package), checked=len(genuine),
+                                    matched=sum(plain is not None for plain in genuine))
         self._progress = (len(package), len(package))  # The model channel never calls back
         refused = next((k for k, plain in enumerate(plains) if plain is None), None)
+        counters = [sealed.header.counter for sealed in package]
+        self._sent = (f"{len(package)} chunk, bộ đếm {min(counters)}..{max(counters)}, "
+                      f"IV đầu {package[0].header.iv.hex()}" if package else "0 chunk")
         shown = list(range(min(_WIRE_ROWS - 1, len(package))))  # The first chunks, then the refused one
         if refused is not None and refused not in shown:
             shown.append(refused)
@@ -103,9 +112,9 @@ class FirmwareScene:
                       for k in shown]
         return refused
 
-    def _install(self, package: List[frame.Sealed]) -> Tuple[str, bool]:
+    def _install(self, package: List[frame.Sealed], forged: Collection[int] = ()) -> Tuple[str, bool]:
         kept = version_text(self.installed)
-        refused = self._open(package)
+        refused = self._open(package, forged)
         if refused is not None:
             return f"IP từ chối chunk {refused}: giữ {kept}", False
         infos = [frame.FirmwareInfo.unpack(sealed.extra_aad) for sealed in package]
@@ -118,10 +127,11 @@ class FirmwareScene:
         return f"Đã cài {version_text(version)}", True
 
     def install(self, package: List[frame.Sealed]) -> str:
-        return self._finish(*self._install(package))
+        return self._finish(*self._install(package), what="cài bản thật")
 
-    def _finish(self, message: str, ok: bool) -> str:
+    def _finish(self, message: str, ok: bool, what: str) -> str:
         self._result, self._result_ok, self._image = message, ok, None
+        run_log.event("firmware", f"{what} ({self._sent}): {message}")
         return message
 
     # Keys
@@ -133,29 +143,29 @@ class FirmwareScene:
             package = self.package(NEW)
             bad = len(package) // 2
             package[bad] = dataclasses.replace(package[bad], ciphertext=attacker.flip_bit(package[bad].ciphertext))
-            return self._attack(package, "fw_modified")
+            return self._attack(package, "fw_modified", forged=(bad,))
         if key == "r":
             return self._attack(self._old_package, "fw_downgrade")
         if key == "i":
             return self._fake()
         return None
 
-    def _attack(self, package: List[frame.Sealed], kind: str) -> str:
-        message, ok = self._install(package)
+    def _attack(self, package: List[frame.Sealed], kind: str, forged: Collection[int] = ()) -> str:
+        message, ok = self._install(package, forged)
         if not ok:
             self._counters.block(kind)
-        return self._finish(message, ok)
+        return self._finish(message, ok, what=f"tấn công {kind}")
 
     def _fake(self) -> str:
         """An image made without the key: random data and tag. One chunk is enough, the IP refuses the first."""
         real = self._seal(NEW, 0, _chunks(self._image_bytes), os.urandom(CHUNK_BYTES))
         fake = dataclasses.replace(real, ciphertext=attacker.random_like(real.ciphertext),
                                    tag=attacker.random_like(real.tag))
-        refused = self._open([fake])
+        refused = self._open([fake], forged=(0,))
         if refused is None:  # Only when 128 random bits match
-            return self._finish(*self._install([fake]))
+            return self._finish(*self._install([fake], forged=(0,)), what="tấn công fw_fake")
         self._counters.block("fw_fake")
-        return self._finish(f"IP từ chối firmware giả ở chunk {refused}", False)
+        return self._finish(f"IP từ chối firmware giả ở chunk {refused}", False, what="tấn công fw_fake")
 
     # Drawing
 

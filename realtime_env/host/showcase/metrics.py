@@ -11,6 +11,11 @@ CORE_BYTES_PER_S = 800e6
 MEASUREMENTS = Path(__file__).resolve().parents[2] / "output" / "showcase" / "measurements.json"
 
 
+def vn(value: float, digits: int = 2) -> str:
+    """A number as Vietnamese writes it: comma for the decimals."""
+    return f"{value:.{digits}f}".replace(".", ",")
+
+
 def percent_of(bytes_per_s: float, capacity: float) -> float:
     return 100.0 * bytes_per_s / capacity
 
@@ -33,14 +38,25 @@ def save_measurement(name: str, value, path: Path = MEASUREMENTS) -> None:
 
 @dataclass
 class Counters:
-    """Written by the pipeline threads, read by the window: blocks and IVs go through the lock."""
+    """Written by the pipeline threads, read by the window: every update goes through the lock.
+
+    `ip_messages` counts every message the IP encrypted or decrypted. `checked` counts the messages where the
+    IP and the standard library worked on the same message from both ends (an attacked message is not one),
+    `matched` those where they agreed, so matched/checked is the interoperability ratio.
+    """
     blocked: Dict[str, int] = field(default_factory=dict)
     ip_messages: int = 0
-    standard_matches: int = 0
-    plaintext_to_cloud: int = 0
+    checked: int = 0
+    matched: int = 0
     duplicate_ivs: int = 0
     _ivs: Set[bytes] = field(default_factory=set, repr=False, compare=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def add_messages(self, ip: int = 0, checked: int = 0, matched: int = 0) -> None:
+        with self._lock:
+            self.ip_messages += ip
+            self.checked += checked
+            self.matched += matched
 
     def block(self, kind: str) -> None:
         with self._lock:

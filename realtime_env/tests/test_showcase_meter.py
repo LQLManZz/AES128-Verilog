@@ -2,7 +2,7 @@ import struct
 
 import pytest
 
-from host import gcm_model, links, protocol
+from host import gcm_model, links, protocol, run_log
 from host.showcase import metrics, scene_meter
 
 
@@ -104,3 +104,52 @@ def test_a_forged_tag_the_ip_accepts_is_a_warning_not_a_block(monkeypatch):
     monkeypatch.setattr(scene_meter.frame, "open_ip", lambda channel, key, sealed: accepted)
     assert scene.on_key("i") == "CẢNH BÁO: IP chấp nhận tag ngẫu nhiên"
     assert scene.power_on and counters.blocked == {}
+
+
+def test_only_messages_both_ends_handled_count_as_checked_and_they_all_match():
+    scene, counters = make()
+    scene.tick()
+    scene.on_key("f")
+    scene.tick()  # Tampered on purpose: not a check of the IP against the library
+    scene.on_key("c")
+    scene.on_key("d")
+    scene.on_key("r")  # A genuine CUT, sealed by the library: the IP verifies it
+    scene.on_key("i")  # Made up without the key: no check
+    assert counters.ip_messages == 6
+    assert (counters.checked, counters.matched) == (4, 4)
+
+
+def test_readings_commands_and_attacks_go_to_the_run_log(tmp_path):
+    scene, _ = make()
+    run_log.start(tmp_path, "showcase", "uart12m")
+    try:
+        scene.tick()
+        scene.on_key("f")
+        scene.tick()
+        scene.on_key("c")
+        scene.on_key("r")
+        scene.on_key("i")
+    finally:
+        run_log.finish()
+    text = next(tmp_path.glob("*.log")).read_text(encoding="utf-8")
+    iv = (scene_meter.frame.METER + (1).to_bytes(4, "big")).hex()
+    assert f"chỉ số #1 IV {iv}: head-end nhận 0,25 kWh" in text
+    assert "chỉ số #2 IV" in text and "head-end từ chối (bị sửa)" in text
+    assert "lệnh CẮT #1 IV" in text and "IP xác thực, công tơ thực hiện" in text
+    assert "phát lại lệnh #1 IV" in text and "công tơ từ chối (bộ đếm cũ)" in text
+    assert "lệnh giả #2 IV" in text and "IP từ chối (tag sai)" in text
+
+
+def test_the_energy_is_labelled_simulated_and_the_head_end_runs_on_the_pc(monkeypatch):
+    scene, _ = make()
+    texts = []
+    original = scene_meter.ImageDraw.ImageDraw.text
+
+    def record(self, position, text, *args, **kwargs):
+        texts.append(text)
+        return original(self, position, text, *args, **kwargs)
+
+    monkeypatch.setattr(scene_meter.ImageDraw.ImageDraw, "text", record)
+    scene.compose()
+    assert "Điện tiêu thụ [giả lập]" in texts
+    assert any(text.startswith("5 chỉ số cuối, mở bằng thư viện chuẩn [PC]") for text in texts)

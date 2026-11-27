@@ -2,7 +2,8 @@
 
 A scene is anything with `key`, `title`, `start()`, `stop()`, `compose()` and `on_key(key)`. The shell
 owns the window, the title bar, the footer and the keys 0-5, T and q; every other key goes to the scene.
-A scene that fails with a link or value error is stopped and named in the footer, and the shell stays usable.
+A scene that fails with a link or value error is stopped and named in the footer, and the shell stays usable;
+`on_error` then runs (the showcase resyncs the link there). `on_exit` runs once when the window closes.
 """
 
 import time
@@ -68,8 +69,10 @@ class Placeholder:
 
 
 class Shell:
-    def __init__(self, scenes: List, screens: Screens, subtitle: str):
+    def __init__(self, scenes: List, screens: Screens, subtitle: str,
+                 on_error: Optional[Callable[[], None]] = None, on_exit: Optional[Callable[[], None]] = None):
         self.scenes = scenes
+        self._on_error, self._on_exit = on_error, on_exit
         self._screens = screens
         self._subtitle = subtitle
         self._fonts = _fonts()
@@ -88,6 +91,11 @@ class Shell:
     def _fail(self, error: Exception) -> None:
         self._error = f"[!] {error}"
         self._stop()
+        if self._on_error is not None:  # After stop(): no thread of the scene still uses the link
+            try:
+                self._on_error()
+            except _SCENE_ERRORS as reset_error:
+                self._error += f" (resync: {reset_error})"
 
     def _stop(self) -> None:
         if not self._running:
@@ -207,4 +215,8 @@ class Shell:
             try:
                 self._stop()
             finally:
-                cv2.destroyAllWindows()
+                try:
+                    if self._on_exit is not None:
+                        self._on_exit()
+                finally:
+                    cv2.destroyAllWindows()

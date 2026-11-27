@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import links
+from .. import run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, load_font
 from . import attacker, frame, metrics, nonce
 from .shell import SCENE_HEIGHT, WIDTH
@@ -35,9 +35,7 @@ _GREY = (110, 108, 105)
 _TITLES = ("Công tơ nhà bạn", "Đường truyền", "Công ty điện lực (head-end)")
 
 
-def _vn(value: float, digits: int = 2) -> str:
-    """A number as Vietnamese writes it: comma for the decimals."""
-    return f"{value:.{digits}f}".replace(".", ",")
+_vn = metrics.vn
 
 
 def _vnd(amount: int) -> str:
@@ -51,7 +49,6 @@ class MeterScene:
     def __init__(self, channel, counters: metrics.Counters, clock=time.monotonic, key: Optional[bytes] = None):
         self._channel, self._counters, self._clock = channel, counters, clock
         self._key = key or os.urandom(16)
-        self._origin = "[kit]" if isinstance(channel, links.HardwareChannel) else "[giả lập]"
         self._meter_counter, self._head_counter = nonce.Counter(), nonce.Counter()
         self._meter_window, self._head_window = nonce.ReplayWindow(), nonce.ReplayWindow()  # Each side's replay check
         self._opened = self._last_tick = clock()
@@ -75,9 +72,6 @@ class MeterScene:
     def _seconds(self) -> int:
         return int(self._clock() - self._opened)
 
-    def _count_ip(self) -> None:
-        self._counters.ip_messages += 1
-
     def _wire_line(self, who: str, sealed: frame.Sealed, note: str, bad: bool) -> None:
         text = f"{who} #{sealed.header.counter} {sealed.ciphertext[:6].hex()} tag {sealed.tag[:3].hex()}"
         self._wire.append((f"{text} {note}".rstrip(), bad))
@@ -91,17 +85,20 @@ class MeterScene:
         payload = struct.pack(">IIB", round(self.kwh * 1000), self._seconds(), self.power_on)
         header = frame.Header(frame.METER, self._meter_counter.next(), len(payload), frame.KIND_READING)
         sealed = frame.seal_ip(self._channel, self._key, header, payload)
-        self._count_ip()
         self._counters.record_iv(header.iv)
         tampered, self._tamper_next = self._tamper_next, False
         if tampered:
             sealed = dataclasses.replace(sealed, ciphertext=attacker.flip_bit(sealed.ciphertext))
         plain = frame.open_soft(self._key, sealed)
+        # A reading the attacker changed is no check of the IP against the library
+        self._counters.add_messages(ip=1, checked=int(not tampered), matched=int(not tampered and plain is not None))
         self._image = None
+        what = f"chỉ số #{header.counter} IV {header.iv.hex()}"
         if plain is None:
             self._counters.block("tamper_reading")
             self._wire_line("MTR", sealed, "bị sửa", True)
             self._notice = "Head-end từ chối: chỉ số bị sửa"
+            run_log.event("meter", f"{what}: head-end từ chối ({'bị sửa' if tampered else 'tag sai'})")
             return self._notice
         milli, _, _ = struct.unpack(">IIB", plain)
         if self._head_window.check(frame.METER, header.counter):  # Always true here: the counter only rises
@@ -109,14 +106,16 @@ class MeterScene:
             self.readings.append((header.counter, milli / 1000))
         self._wire_line("MTR", sealed, "", False)
         self._notice = f"Head-end nhận {_vn(milli / 1000)} kWh"
+        run_log.event("meter", f"{what}: head-end nhận {_vn(milli / 1000)} kWh")
         return f"Head-end nhận {milli / 1000:.2f} kWh"
 
     # The head-end seals a command, the IP of the meter verifies it
 
-    def _receive(self, sealed: frame.Sealed) -> Optional[int]:
-        """The command code, or None when the IP refuses the tag or the meter refuses the old counter."""
+    def _receive(self, sealed: frame.Sealed, genuine: bool = True) -> Optional[int]:
+        """The command code, or None when the IP refuses the tag or the meter refuses the old counter.
+        `genuine`: the head-end sealed it with the standard library, so the IP's verdict checks the two agree."""
         plain = frame.open_ip(self._channel, self._key, sealed)
-        self._count_ip()
+        self._counters.add_messages(ip=1, checked=int(genuine), matched=int(genuine and plain is not None))
         if plain is None:
             return None
         code, _ = struct.unpack(">BI", plain)
@@ -135,13 +134,16 @@ class MeterScene:
         received = self._receive(sealed)
         self._image = None
         name = "CẮT" if code == CUT else "ĐÓNG"
+        what = f"lệnh {name} #{header.counter} IV {header.iv.hex()}"
         if received not in (CUT, RESTORE):
             self._wire_line("HES", sealed, name, True)
             self._notice = "IP từ chối lệnh giả"
+            run_log.event("meter", f"{what}: IP từ chối")
             return self._notice
         self._wire_line("HES", sealed, name, False)
         self.power_on = received == RESTORE
         self._notice = "Đã đóng điện" if self.power_on else "Đã cắt điện"
+        run_log.event("meter", f"{what}: IP xác thực, công tơ thực hiện")
         return self._notice
 
     def _forge(self) -> str:
@@ -150,30 +152,36 @@ class MeterScene:
         payload_bytes = struct.calcsize(">BI")
         header = frame.Header(frame.HEADEND, self._head_counter.next(), payload_bytes, frame.KIND_COMMAND)
         sealed = frame.Sealed(header, attacker.random_like(bytes(16)), attacker.random_like(bytes(16)))
-        received = self._receive(sealed)
+        received = self._receive(sealed, genuine=False)
         self._image = None
+        what = f"lệnh giả #{header.counter} IV {header.iv.hex()}"
         if received is None:
             self._counters.block("forge_command")
             self._wire_line("HES", sealed, "CẮT giả", True)
             self._notice = "IP từ chối lệnh giả"
+            run_log.event("attack", f"{what}: IP từ chối (tag sai)")
         else:  # A random tag verifies with probability 2**-128: only a broken IP, sim or bitstream gets here
             self._wire_line("HES", sealed, "CẮT giả", True)
             self._notice = "CẢNH BÁO: IP chấp nhận tag ngẫu nhiên"
+            run_log.event("attack", f"{what}: CẢNH BÁO, IP chấp nhận tag ngẫu nhiên")
         return self._notice
 
     def _replay(self) -> str:
         if self._captured is None:
             return "Chưa bắt được lệnh cắt điện nào để phát lại"
         sealed = self._captured
-        received = self._receive(sealed)
+        received = self._receive(sealed)  # Sealed by the head-end: genuine, only sent again
         self._image = None
+        what = f"phát lại lệnh #{sealed.header.counter} IV {sealed.header.iv.hex()}"
         if received == CUT:  # Only when the counter was still new: nothing to refuse
             self.power_on = False
             self._notice = "Đã cắt điện"
+            run_log.event("attack", f"{what}: bộ đếm còn mới, công tơ thực hiện")
             return self._notice
         self._counters.block("replay_command")
         self._wire_line("ATK", sealed, "phát lại", True)
         self._notice = "IP xác thực đúng nhưng bộ đếm cũ: bỏ lệnh phát lại"
+        run_log.event("attack", f"{what}: IP xác thực, công tơ từ chối (bộ đếm cũ)")
         return self._notice
 
     def on_key(self, key: str) -> Optional[str]:
@@ -222,7 +230,7 @@ class MeterScene:
     def _draw_meter(self, draw: ImageDraw.ImageDraw) -> None:
         left, top = self._left(0) + _PAD, _GAP + 60
         draw.text((left, top), f"{_vn(self.kwh)} kWh", font=self._fonts[34], fill=_TEXT)
-        draw.text((left, top + 48), f"Điện tiêu thụ {self._origin}", font=self._fonts[15], fill=_MUTED)
+        draw.text((left, top + 48), "Điện tiêu thụ [giả lập]", font=self._fonts[15], fill=_MUTED)  # Made up each tick
         state, color = ("Có điện", _GOOD) if self.power_on else ("Mất điện", _BAD)
         draw.text((left, top + 76), state, font=self._fonts[19], fill=color)
         if self._tamper_next:
@@ -247,8 +255,7 @@ class MeterScene:
 
     def _draw_head_end(self, draw: ImageDraw.ImageDraw) -> None:
         left, top = self._left(2) + _PAD, _GAP + 60
-        draw.text((left, top - 2), f"5 chỉ số cuối, mở bằng thư viện chuẩn {self._origin}", font=self._fonts[15],
-                  fill=_MUTED)
+        draw.text((left, top - 2), "5 chỉ số cuối, mở bằng thư viện chuẩn [PC]", font=self._fonts[15], fill=_MUTED)
         for row, (counter, kwh) in enumerate(self.readings[-_HEAD_ROWS:]):
             draw.text((left, top + 30 + row * 28), f"#{counter}   {_vn(kwh)} kWh", font=self._fonts[19], fill=_TEXT)
         bill = round((self.readings[-1][1] if self.readings else 0.0) * TARIFF_VND)

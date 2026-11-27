@@ -58,15 +58,15 @@ def summary_lines(counters: metrics.Counters, label: str = "kit") -> List[str]:
     blocked = counters.blocked_snapshot()
     lines = [
         f"Số đếm của lần chạy này [{label}]",
-        f"Message IP đã xử lý: {counters.ip_messages}",
-        f"Tag khớp thư viện chuẩn: {counters.standard_matches}/{counters.ip_messages} message",
+        f"Message IP đã xử lý (mã hóa + giải mã): {counters.ip_messages}",
+        f"Tag khớp thư viện chuẩn: {counters.matched}/{counters.checked} message",
         f"Tấn công bị chặn: {counters.total_blocked}",
     ]
     lines += [f"  {KIND_NAMES.get(kind, kind)}: {blocked.get(kind, 0)}" for kind in attacker.KINDS]
     lines += [f"  {kind}: {count}" for kind, count in sorted(blocked.items()) if kind not in attacker.KINDS]
     lines += [
         f"IV lặp: {counters.duplicate_ivs}",
-        f"{counters.plaintext_to_cloud} byte plaintext ra đám mây trong chế độ E2EE",
+        "0 byte plaintext ra đám mây trong chế độ E2EE [thiết kế]",  # True by construction, not counted
         "",
         "Cùng IP này đúng chuẩn của:",
     ]

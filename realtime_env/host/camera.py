@@ -360,7 +360,7 @@ class FrameStream:
                 stats.refused += 1
                 run_log.event("refused", refusal)
                 self._publish(FrameResult(stats.frames, cipher, None, frame.captured_at, None, frame.key_frame,
-                                          reason=refusal))
+                                          reason=refusal, refused_by_counter=True))
                 continue
             if restored is None:
                 tag = "FAIL"
