@@ -412,7 +412,7 @@ SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", 
 def build_showcase(args: argparse.Namespace, channel):
     """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start()."""
     from . import camera
-    from .showcase import metrics, scene_camera, scene_firmware, scene_meter, scene_storage, screens, shell  # Needs OpenCV
+    from .showcase import metrics, scene_call, scene_camera, scene_firmware, scene_meter, scene_storage, screens, shell  # OpenCV
 
     counters = metrics.Counters()  # One set for all scenes, which later tasks give to the scenes that count
     scenes = [shell.Placeholder(*scene) for scene in SHOWCASE_SCENES]
@@ -421,6 +421,8 @@ def build_showcase(args: argparse.Namespace, channel):
     scenes[2] = scene_firmware.FirmwareScene(channel, counters)
     scenes[3] = scene_storage.StorageScene(channel, counters, lambda: camera.open_source(
         args.source, args.camera_index, realtime=True, loop=True))
+    audio = scene_call.load_wav(Path(args.audio)) if getattr(args, "audio", None) else None
+    scenes[4] = scene_call.CallScene(channel, counters, audio)
     size = (shell.WIDTH, shell.SCENE_HEIGHT)
     source = "kit" if args.sim is None else "giả lập"
 
@@ -549,6 +551,7 @@ def build_parser() -> argparse.ArgumentParser:
     showcase_cmd.add_argument("--source", help="Video file instead of the camera")
     showcase_cmd.add_argument("--camera-index", type=int, default=0, help="Camera number (default: 0)")
     showcase_cmd.add_argument("--size", type=parse_size, default=(640, 480), help="Frame size WIDTHxHEIGHT (default: 640x480)")
+    showcase_cmd.add_argument("--audio", help="16-bit PCM WAV for the call scene (default: a synthetic voice)")
 
     selftest_cmd = commands.add_parser("selftest", help="NIST vectors through the link")
     add_link_options(selftest_cmd)

@@ -44,6 +44,7 @@ KIND_NAMES = {
     "fw_modified": "Firmware bị sửa", "fw_downgrade": "Firmware hạ phiên bản", "fw_fake": "Firmware giả",
     "sd_stolen": "Trộm thẻ nhớ (chỉ thấy nhiễu)", "sd_modified": "Sửa đoạn ghi", "sd_deleted": "Xóa đoạn ghi",
     "sd_reordered": "Đổi chỗ đoạn ghi", "sd_fake": "Đoạn ghi giả",
+    "voice_flip": "Lật bit khung thoại", "voice_replay": "Phát lại khung thoại", "voice_fake": "Khung thoại giả",
 }
 
 _PAD = 24
