@@ -162,7 +162,7 @@ Nhấn `q`, `Esc` hoặc nút X để dừng. `--advanced --no-window` chạy kh
 
 ## Showcase
 
-Cửa sổ demo "IP bảo mật trong đời sống": cảnh camera gia đình, công tơ điện và cập nhật firmware, người xem tự tay tấn công (lật bit, phát lại, chèn gói giả) và thấy IP hoặc bộ đếm chặn. Mỗi cảnh tự tạo key ngẫu nhiên lúc mở, nên không cần `--key`, `--iv`, `--aad`.
+Cửa sổ demo "IP bảo mật trong đời sống": cảnh camera gia đình, công tơ điện, cập nhật firmware, lưu trữ an toàn và cuộc gọi, người xem tự tay tấn công (lật bit, phát lại, chèn gói giả) và thấy IP hoặc bộ đếm chặn. Mỗi cảnh tự tạo key ngẫu nhiên lúc mở, nên không cần `--key`, `--iv`, `--aad`.
 
 ```bash
 python realtime_env/main.py showcase
@@ -173,12 +173,16 @@ Hoặc chọn `4 Showcase` trong menu. `--sim model` chạy không cần kit; `-
 
 | Phím | Việc làm |
 |---|---|
-| 1, 2, 3 | Cảnh camera, công tơ, firmware; 4 và 5 (lưu trữ, cuộc gọi) hiện "Sắp có" |
+| 1–5 | Cảnh camera, công tơ, firmware, lưu trữ, cuộc gọi |
 | E | Bật hoặc tắt E2EE (camera) |
 | F, R, I | Lật bit, phát lại, chèn gói giả. Công tơ: C cắt điện, D đóng điện |
 | U, F, R, I | Firmware: cài bản thật, sửa 1 byte, gửi lại bản cũ, firmware giả (bấm F trước U) |
+| G, P, S, N; F, D, R, I | Lưu trữ: ghi đoạn ngay, phát lại thẻ, trộm thẻ, thẻ mới; sửa 1 bit, xóa, đổi chỗ, đoạn giả |
+| A; F, R, I | Cuộc gọi: đổi loa (cần `sounddevice`); lật bit, phát lại, khung giả |
 | 0, T | Màn tổng kết, màn phụ lục kỹ thuật |
 | Q, Esc | Thoát |
+
+Cuộc gọi dùng giọng tổng hợp, hoặc WAV 16 bit qua `--advanced showcase --audio clip.wav`; `pip install sounddevice` để nghe qua loa. Cảnh lưu trữ ghi vào `output/sdcard/` và xóa file `seg_*.bin` cũ ở lần ghi đầu. Log ghi thời gian và MB/s của mỗi đoạn ghi, mỗi lần phát lại thẻ, và một dòng `STAT call` mỗi giây.
 
 Màn phụ lục đọc M1 và M2 từ `output/showcase/measurements.json`, file không có trong git: chép sang máy demo. Kịch bản theo phút, bảng số liệu có nguồn và câu trả lời cho câu hỏi khó nằm trong [docs/showcase.md](docs/showcase.md). Thiết kế đầy đủ: [docs/showcase_design.md](docs/showcase_design.md).
 

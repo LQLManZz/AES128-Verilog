@@ -23,7 +23,7 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 - **Không có webcam:** thêm `--advanced --source <video>`; video được phát lặp ở nhịp của chính nó. `--camera-index N` chọn webcam khác (cũng cần `--advanced`).
 - **`--sim rtl` bị từ chối:** `Showcase cần thời gian thực: dùng --sim emu hoặc model`.
 - **Key:** mỗi cảnh tự tạo key ngẫu nhiên lúc mở showcase; không cần đưa `--key`, `--iv`, `--aad`. Không dùng `--mono` (§4.2).
-- **Log:** mỗi lần chạy ghi một file trong `logs/` (README, mục Log). Showcase ghi một dòng `EVENT` cho mỗi chỉ số và lệnh của công tơ (kèm bộ đếm, IV và kết quả), mỗi kết quả firmware (khoảng bộ đếm, IV đầu), mỗi tấn công camera bị chặn, và khi đóng cửa sổ chép màn tổng kết vào các dòng `INFO summary`. Từ đó kiểm được: không IV nào lặp, và màn tổng kết khớp log.
+- **Log:** mỗi lần chạy ghi một file trong `logs/` (README, mục Log). Showcase ghi một dòng `EVENT` cho mỗi chỉ số và lệnh của công tơ (kèm bộ đếm, IV và kết quả), mỗi kết quả firmware (khoảng bộ đếm, IV đầu), mỗi tấn công camera bị chặn, mỗi đoạn ghi của cảnh lưu trữ (số khung, byte, chunk, thời gian IP niêm phong, MB/s) và mỗi lần phát lại thẻ (thời gian IP mở, MB/s, kết quả từng file), một dòng `STAT call` mỗi giây của cuộc gọi (khung gửi, nghe được, câm, bị chặn, link p95, xử lý p95, phần trăm link trên thời gian thực), và khi đóng cửa sổ chép màn tổng kết vào các dòng `INFO summary`. Từ đó kiểm được: không IV nào lặp, và màn tổng kết khớp log.
 
 ### Bảng phím
 
@@ -32,7 +32,8 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 | 1 | Cảnh camera gia đình |
 | 2 | Cảnh công tơ điện |
 | 3 | Cảnh cập nhật firmware |
-| 4, 5 | Lưu trữ, cuộc gọi: "Sắp có" (P2) |
+| 4 | Cảnh lưu trữ an toàn (thẻ nhớ camera) |
+| 5 | Cảnh cuộc gọi |
 | 0 | Màn tổng kết |
 | T | Màn phụ lục kỹ thuật (bấm lần nữa để đóng) |
 | Q, Esc | Thoát |
@@ -46,6 +47,20 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 | I | Chèn khung giả | Giả lệnh cắt điện khi không có key: IP từ chối, đếm vào "Giả lệnh" | Firmware giả không có key |
 | C, D | không dùng | Gửi lệnh "CẮT ĐIỆN" và "ĐÓNG ĐIỆN" | không dùng |
 
+| Phím trong cảnh | Lưu trữ (4) | Cuộc gọi (5) |
+|---|---|---|
+| G | Đóng đoạn đang ghi ngay (không chờ đủ 10 khung) | không dùng |
+| P | Phát lại cả thẻ: IP mở mọi chunk, kiểm số thứ tự | không dùng |
+| S | Trộm thẻ: xem file trên máy khác (bấm lần nữa để trả) | không dùng |
+| N | Thẻ mới (bộ đếm IV vẫn tăng tiếp) | không dùng |
+| F | Lật 1 bit giữa một file | Lật 1 bit khung thoại kế tiếp: khung câm |
+| D | Xóa một đoạn | không dùng |
+| R | Đổi chỗ hai đoạn | Phát lại khung thoại 2 giây trước |
+| I | Chèn đoạn giả không có key | Chèn khung thoại giả không có key |
+| A | không dùng | Loa phát thiết bị B hoặc server (cần `sounddevice`) |
+
+Các tấn công F, D, R, I của cảnh lưu trữ cần ít nhất 3 đoạn trên thẻ ("Cần ít nhất 3 đoạn trên thẻ: bấm G hoặc chờ"); sau mỗi tấn công cảnh tự phát lại thẻ để thấy kết quả. Phím R của cuộc gọi cần 2 giây cuộc gọi đầu ("Chưa đủ 2 giây cuộc gọi để phát lại").
+
 Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh chân trang báo "Bật E2EE trước (phím E)" nếu quên. Phím R của camera báo "Chưa có khung cũ để phát lại" nếu bấm trong khoảng 5 giây đầu sau khi bật E2EE. Phím R của công tơ báo "Chưa bắt được lệnh cắt điện nào để phát lại" nếu chưa từng bấm C.
 
 ## 2. Kịch bản theo phút
@@ -54,18 +69,20 @@ Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh ch�
 |---|---|---|---|
 | Mở đầu | 30 s | (cửa sổ đang ở cảnh 1) | Chưa bấm gì |
 | Camera | 3 phút | 1, E, F, R, I | P0 |
-| Công tơ | 2–3 phút | 2, C, D, F, R, I | P0; giả lệnh (I) là phần P1, đã có trong code |
+| Lưu trữ | 2 phút | 4, G, S, F, D, R | P0 (từ 29/11); vào cảnh sớm để thẻ có sẵn 3 đoạn, hoặc bấm G ba lần |
+| Cuộc gọi | 2 phút | 5, A, F, R, I | P0 (từ 29/11) |
 | Firmware | 1–2 phút | 3, F, U, R, I | Cảnh P1; F trước U để thông báo là "giữ 1.1.0" |
+| Công tơ | 2–3 phút | 2, C, D, F, R, I | P2 (hạ từ P0 ngày 29/11); làm nếu còn thời gian |
 | Tổng kết | 30 s | 0 | |
 | Phụ lục | khi hội đồng hỏi | T | Không nằm trong thời lượng |
 
-Tổng: 7 đến 9 phút. Không có cảnh firmware thì còn 6 đến 7 phút.
+Tổng: 9 đến 11 phút với cả năm cảnh. Bỏ công tơ (P2) thì còn 7 đến 8 phút.
 
 Lời nói dưới đây là gợi ý; đoạn trong ngoặc kép là câu mang số, mỗi số kèm số hiệu nguồn ở cuối câu.
 
 ### 2.1. Mở đầu (30 s)
 
-> "Camera, công tơ điện, đầu ghi hình đều là thiết bị IoT, và thế giới có khoảng 21,1 tỷ thiết bị như vậy năm 2025 [C-24]. IP AES-GCM chúng em làm không phải để thay Messenger: Messenger đã mã hóa đầu cuối mặc định từ tháng 12/2023 [C-19]. Giá trị của IP nằm ở những thiết bị chưa có điều đó. Chúng em đưa IP vào hai thiết bị quen thuộc và để quý vị tự tay tấn công."
+> "Camera, công tơ điện, đầu ghi hình đều là thiết bị IoT, và thế giới có khoảng 21,1 tỷ thiết bị như vậy năm 2025 [C-24]. IP AES-GCM chúng em làm không phải để thay Messenger: Messenger đã mã hóa đầu cuối mặc định từ tháng 12/2023 [C-19]. Giá trị của IP nằm ở những thiết bị chưa có điều đó. Chúng em đưa IP vào những thiết bị quen thuộc: camera, thẻ nhớ của nó, cuộc gọi, bản cập nhật, và để quý vị tự tay tấn công."
 
 - Messenger, và vì sao không chọn hướng đó: Phụ lục A, §1.
 - Nói ngay một câu về nhãn: "Con số nào cũng ghi nguồn và nhãn [kit], [giả lập] hay [thiết kế]."
@@ -96,11 +113,60 @@ Lời nói dưới đây là gợi ý; đoạn trong ngoặc kép là câu mang 
 
 > "Khung giả với tag ngẫu nhiên: IP bác. Bộ đếm chặn lại tấn công phát lại, tag chặn tấn công sửa và giả. Số tấn công bị chặn theo từng loại hiện ngay trên dải số."
 
-**Chuyển cảnh:** "Camera là chuyện riêng tư. Công tơ điện là chuyện tiền."
+**Chuyển cảnh:** "Hình đi qua mạng đã an toàn. Còn hình nằm lại trên thẻ nhớ của camera thì sao?"
 
 Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/07/2026, yêu cầu 2.2.1 bắt buộc mật mã an toàn cho kênh giao tiếp của camera giám sát [C-6]."
 
-### 2.3. Cảnh công tơ (2–3 phút)
+### 2.3. Cảnh lưu trữ an toàn (2 phút)
+
+Phím và thông báo đã kiểm với `scene_storage.py`. Camera giữ 1 khung mỗi giây và đóng một đoạn mỗi 10 khung; vào cảnh sớm (hoặc bấm G ba lần) để thẻ có ít nhất 3 đoạn.
+
+**Bấm 4.** Ba thẻ: "Camera ghi thẻ nhớ", "Thẻ nhớ (output/sdcard)", "Đầu ghi phát lại: IP kiểm từng đoạn".
+
+> "Thẻ nhớ của camera là nơi đoạn ghi nằm lâu nhất, và trộm một chiếc thẻ dễ hơn hack một máy chủ. Luật Bảo vệ dữ liệu cá nhân có hiệu lực từ 01/01/2026 [C-17]. Theo IBM tháng 7/2026, một vụ lộ dữ liệu trung bình tốn 4,99 triệu USD [C-16]."
+
+- Mỗi đoạn được IP niêm phong thành các chunk 240 B trước khi ghi; AAD mỗi chunk gồm số đoạn, số thứ tự chunk, tổng chunk và thời gian. Phát lại (P): IP mở mọi chunk, rồi kiểm số thứ tự đoạn trong AAD.
+- **S** trộm thẻ: thẻ giữa hiện nội dung file như ảnh, chỉ thấy nhiễu; đếm vào "sd_stolen".
+- **F** lật 1 bit giữa một file: "TAG FAIL ở chunk k: không phát"; đếm vào "sd_modified".
+- **D** xóa một đoạn: mọi tag còn lại đều đúng, nhưng số đoạn trong AAD lộ chỗ hổng: "thiếu đoạn ...". Đoạn cuối bị xóa cũng lộ, vì camera nhớ mình đã ghi tới đoạn nào.
+- **R** đổi chỗ hai đoạn: "tên file lệch AAD: bị đổi chỗ", vì số đoạn nằm trong AAD đã xác thực.
+- **I** chèn đoạn giả không có key: "TAG FAIL"; đếm vào "sd_fake".
+- **N** thẻ mới khi muốn làm lại; bộ đếm IV vẫn tăng tiếp nên không IV nào lặp.
+- **Nói thẳng:** key nằm trong camera; ai lấy được cả camera và moi được key thì đọc được thẻ. Ổ đĩa thường dùng XTS; GCM hợp với lưu theo đoạn vì phát hiện được sửa, xóa và đổi chỗ.
+
+**Chuyển cảnh:** "Hình và đoạn ghi đã xong. Giờ đến giọng nói."
+
+### 2.4. Cảnh cuộc gọi (2 phút)
+
+Phím và thông báo đã kiểm với `scene_call.py`. Âm thanh là giọng tổng hợp, hoặc file WAV 16 bit qua `--advanced showcase --audio clip.wav`. Có `sounddevice` thì loa phát được; không có thì cảnh chỉ vẽ dạng sóng.
+
+**Bấm 5.** Ba dạng sóng: "Điện thoại A", "Server, kẻ nghe lén", "Thiết bị B: IP giải mã và xác thực".
+
+> "Messenger đã mã hóa đầu cuối cuộc gọi 1:1 mặc định từ tháng 12/2023 [C-19], và điện thoại có lệnh AES trong CPU. Còn chuông cửa có hình, bộ đàm, thiết bị giá rẻ thì không. SRTP, chuẩn mã hóa cuộc gọi, có bộ AES-128-GCM [C-15]."
+
+- Điện thoại A mã hóa mỗi khung 20 ms (160 B μ-law, 10 block) bằng thư viện chuẩn; thiết bị B nhờ IP giải mã và xác thực, 4 khung (80 ms) mỗi lần truyền.
+- **A** đổi loa sang server: chỉ nghe nhiễu. Bấm lần nữa để nghe lại thiết bị B.
+- **F** lật 1 bit khung kế tiếp: IP trả `VERIFY_FAIL`, khung đó câm (vạch đỏ trên dạng sóng B); đếm vào "voice_flip".
+- **R** phát lại khung 2 giây trước: bộ đếm chặn trước khi tới IP; đếm vào "voice_replay".
+- **I** khung giả không có key: IP từ chối; đếm vào "voice_fake".
+- Trễ: ITU-T G.114 lấy 400 ms làm trần quy hoạch, và dưới 150 ms thì đa số ứng dụng không bị ảnh hưởng [C-25]. Trễ xử lý thật nằm trong log (`STAT call`, "xử lý p95", cộng 80 ms gom khung); chỉ nói con số sau khi đo trên kit (§3.4).
+
+### 2.5. Cảnh firmware (1–2 phút)
+
+Phím và thông báo dưới đây đã kiểm với `scene_firmware.py`. Mỗi phím cài chờ vài giây trên kit (cả ảnh đi qua IP, cửa sổ đứng trong lúc đó). Thanh tiến trình không chạy dần trên kênh nào (kit, `--sim emu` hay `--sim model`): cửa sổ không vẽ lại trong lúc IP mở gói, nên thanh nhảy thẳng lên 100 % khi xong. Bấm theo thứ tự 3 → F → U → R → I.
+
+**Bấm 3.**
+
+> "Cập nhật firmware là cửa vào của botnet. Bộ Tư pháp Mỹ tháng 3/2026: bốn botnet nhiễm hơn 3 triệu thiết bị, phần lớn là webcam, đầu ghi hình và router [C-7]. Cloudflare ghi nhận DDoS kỷ lục 31,4 Tbps [C-8]. QCVN 135 (nay được QCVN 11:2026/BCA thay từ 01/07/2026) yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật [C-6]."
+
+- Hãng niêm phong ảnh firmware 256 KB thành 1 093 chunk 240 B bằng thư viện chuẩn; AAD mỗi chunk gồm kiểu máy, phiên bản, số thứ tự chunk và tổng chunk (§4.3). IP mở cả gói trong một lượt; máy chỉ cài khi mọi tag đúng, số thứ tự đủ và liên tục, và phiên bản mới hơn. Thẻ phải của màn hình có thanh tiến trình (số chunk IP đã mở) và phiên bản đang chạy, bắt đầu ở 1.1.0.
+- **F** sửa 1 byte ở chunk giữa gói (chunk 546), trước khi cài bản mới: "IP từ chối chunk 546: giữ 1.1.0"; đếm vào "fw_modified".
+- **U** cài bản thật: "Đã cài 1.2.0".
+- **R** gửi lại gói 1.1.0 hợp lệ đã bắt lúc mở cảnh (bấm sau U): "Tag hợp lệ nhưng phiên bản cũ hơn: từ chối hạ cấp", vì phiên bản nằm trong AAD đã được xác thực; đếm vào "fw_downgrade".
+- **I** firmware giả không có key (dữ liệu và tag ngẫu nhiên): "IP từ chối firmware giả ở chunk 0"; đếm vào "fw_fake".
+- **Nói thẳng:** key đối xứng dùng chung cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số; IP lo giải mã và kiểm toàn vẹn.
+
+### 2.6. Cảnh công tơ (2–3 phút, P2: chỉ khi còn thời gian)
 
 **Bấm 2.** Ba thẻ: "Công tơ nhà bạn", "Đường truyền", "Công ty điện lực (head-end)". Mỗi giây trên màn hình ứng với 15 phút dùng điện (§4.3); mỗi lần đọc thêm 0,25 kWh (tham số của cảnh, không phải số liệu thật).
 
@@ -128,28 +194,13 @@ Nếu hội đồng hỏi về quy định: "QCVN 11:2026/BCA, hiệu lực 01/0
 
 > "Em tự bịa một lệnh cắt điện, không có key: ciphertext và tag đều ngẫu nhiên. IP bác ngay, nhà vẫn có điện."
 
-### 2.4. Cảnh firmware (1–2 phút)
-
-Phím và thông báo dưới đây đã kiểm với `scene_firmware.py`. Mỗi phím cài chờ vài giây trên kit (cả ảnh đi qua IP, cửa sổ đứng trong lúc đó). Thanh tiến trình không chạy dần trên kênh nào (kit, `--sim emu` hay `--sim model`): cửa sổ không vẽ lại trong lúc IP mở gói, nên thanh nhảy thẳng lên 100 % khi xong. Bấm theo thứ tự 3 → F → U → R → I.
-
-**Bấm 3.**
-
-> "Cập nhật firmware là cửa vào của botnet. Bộ Tư pháp Mỹ tháng 3/2026: bốn botnet nhiễm hơn 3 triệu thiết bị, phần lớn là webcam, đầu ghi hình và router [C-7]. Cloudflare ghi nhận DDoS kỷ lục 31,4 Tbps [C-8]. QCVN 135 (nay được QCVN 11:2026/BCA thay từ 01/07/2026) yêu cầu dùng mật mã khi cập nhật và kiểm tra toàn vẹn bản cập nhật [C-6]."
-
-- Hãng niêm phong ảnh firmware 256 KB thành 1 093 chunk 240 B bằng thư viện chuẩn; AAD mỗi chunk gồm kiểu máy, phiên bản, số thứ tự chunk và tổng chunk (§4.3). IP mở cả gói trong một lượt; máy chỉ cài khi mọi tag đúng, số thứ tự đủ và liên tục, và phiên bản mới hơn. Thẻ phải của màn hình có thanh tiến trình (số chunk IP đã mở) và phiên bản đang chạy, bắt đầu ở 1.1.0.
-- **F** sửa 1 byte ở chunk giữa gói (chunk 546), trước khi cài bản mới: "IP từ chối chunk 546: giữ 1.1.0"; đếm vào "fw_modified".
-- **U** cài bản thật: "Đã cài 1.2.0".
-- **R** gửi lại gói 1.1.0 hợp lệ đã bắt lúc mở cảnh (bấm sau U): "Tag hợp lệ nhưng phiên bản cũ hơn: từ chối hạ cấp", vì phiên bản nằm trong AAD đã được xác thực; đếm vào "fw_downgrade".
-- **I** firmware giả không có key (dữ liệu và tag ngẫu nhiên): "IP từ chối firmware giả ở chunk 0"; đếm vào "fw_fake".
-- **Nói thẳng:** key đối xứng dùng chung cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số; IP lo giải mã và kiểm toàn vẹn.
-
-### 2.5. Tổng kết (30 s)
+### 2.7. Tổng kết (30 s)
 
 **Bấm 0.** Màn tổng kết: "Message IP đã xử lý (mã hóa + giải mã)", "Tag khớp thư viện chuẩn: n/m message" (m là số message mà IP và thư viện chuẩn cùng xử lý ở hai đầu: tag camera, chỉ số công tơ, lệnh của head-end, chunk firmware của hãng; gói bị kẻ tấn công sửa hay bịa không tính vào m), số tấn công bị chặn theo loại, số IV lặp, "0 byte plaintext ra đám mây trong chế độ E2EE [thiết kế]" (đúng theo cách dựng, không phải số đếm), và danh sách chuẩn.
 
 > "Trong buổi này IP đã xử lý n message, tag khớp thư viện chuẩn m trên m, chặn đủ số tấn công như trên màn hình. Đây là số đếm của lần chạy [kit] (hoặc [giả lập] khi chạy giả lập). Và theo thiết kế, ở chế độ E2EE không byte plaintext nào ra đám mây. Cùng một IP này đúng chuẩn của TLS 1.3, QUIC, MLS/RCS, SRTP, MACsec và DLMS [C-15]."
 
-### 2.6. Phụ lục (khi hội đồng hỏi, phím T)
+### 2.8. Phụ lục (khi hội đồng hỏi, phím T)
 
 Màn phụ lục có: tài nguyên, timing, ba tầng thông lượng, bảng M1, M2 (nếu đã đo), SAME54, giới hạn của IP. M1 và M2 đọc từ `output/showcase/measurements.json`; file này không có trong git, nhớ chép sang máy demo. Đọc thẳng từ màn hình; bảng số ở mục 3 có đủ nguồn.
 
@@ -172,7 +223,9 @@ Màn phụ lục có: tài nguyên, timing, ba tầng thông lượng, bảng M1
 | 1,42 tỷ công tơ thông minh, phủ khoảng 55 % hộ | Công tơ | [C-12] | Transforma Insights, 03/2026 |
 | DLMS Security Suite 0 là AES-GCM-128 | Công tơ | [C-14] ⏳ | SciTePress 2023; Gurux |
 | TLS 1.3, MLS, SRTP, QUIC, MACsec, DLMS dùng AES-128-GCM | Tổng kết | [C-15] | Văn bản chuẩn gốc |
-| Luật Bảo vệ dữ liệu cá nhân, hiệu lực 01/01/2026 | Hỏi đáp | [C-17] | Báo chí, 2025 |
+| Luật Bảo vệ dữ liệu cá nhân, hiệu lực 01/01/2026 | Lưu trữ, hỏi đáp | [C-17] | Báo chí, 2025 |
+| Một vụ lộ dữ liệu trung bình 4,99 triệu USD | Lưu trữ | [C-16] | IBM, 07/2026 |
+| Trễ cuộc gọi: trần quy hoạch 400 ms; dưới 150 ms đa số ứng dụng không bị ảnh hưởng | Cuộc gọi | [C-25] | ITU-T G.114 (chuẩn) |
 | Lừa đảo trực tuyến: khoảng 8 000 tỷ đồng năm 2025 | Hỏi đáp | [C-18] | A05, 05/2026 |
 | Messenger mặc định E2EE từ 12/2023; WhatsApp hơn 3 tỷ người dùng (quý 1/2025) | Mở đầu, hỏi đáp | [C-19] | Báo chí, Apple Newsroom |
 | WhatsApp khoảng 100 tỷ tin mỗi ngày, tức khoảng 1,16 triệu tin mỗi giây | Phụ lục, hỏi đáp | [C-20] ⏳ | Meta, 10/2020 |
@@ -217,7 +270,9 @@ Ghi chú: 1,16 triệu tin mỗi giây tính từ [C-20]: 100 tỷ chia 86 400 g
 |---|---|---|---|---|---|---|
 | Camera, E2EE bật | kit `uart12m` | chờ đo | chờ đo | chờ đo | [kit] | chờ đo |
 | Camera, E2EE bật | `--sim emu` | chờ đo | chờ đo | chờ đo | [giả lập] | chờ đo |
-| Công tơ | kit `uart12m` | không áp dụng | không áp dụng | chờ đo | [kit] | chờ đo |
+| Lưu trữ: niêm phong một đoạn, phát lại thẻ | kit `uart12m` | không áp dụng | chờ đo (ms, dòng `EVENT storage`) | chờ đo (MB/s) | [kit] | chờ đo |
+| Cuộc gọi | kit `uart12m` | 50 khung/s | chờ đo (xử lý p95 + 80 ms) | chờ đo (dòng `STAT call`) | [kit] | chờ đo |
+| Công tơ (P2) | kit `uart12m` | không áp dụng | không áp dụng | chờ đo | [kit] | chờ đo |
 
 Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn công; mỗi tấn công bị chặn 100 % và đếm đúng; log không có IV lặp; số trên màn tổng kết khớp log.
 
@@ -262,7 +317,7 @@ Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn
 ## 5. Danh sách kiểm trước buổi demo
 
 - [ ] `python -m pytest realtime_env/tests -q` xanh.
-- [ ] Chạy thử `showcase --sim model` và `--advanced showcase --sim emu`: các cảnh có hiện, F, R, I, C, D đều có phản hồi.
+- [ ] Chạy thử `showcase --sim model` và `--advanced showcase --sim emu`: các cảnh có hiện, F, R, I, C, D và các phím G, P, S, N, A của hai cảnh mới đều có phản hồi.
 - [ ] Trên kit: cổng COM đúng, key mới mỗi lần mở; số 3.4 đã điền, hoặc bảng vẫn ghi "chờ đo" và không nói số đó.
 - [ ] Có sẵn video (`--source`) phòng khi webcam hỏng.
 - [ ] Nhìn lại màn T: M1 hiện đủ (nếu hiện "chưa đo", chạy lại `python -m host.core_latency`).
