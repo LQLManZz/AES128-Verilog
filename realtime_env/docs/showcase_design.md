@@ -120,7 +120,7 @@ Phím dùng chung: **F** sửa dữ liệu, **R** phát lại, **I** chèn gói 
 
 - **Dải số đo:** fps, trễ p95, phần trăm link (trên 1,2 MB/s), phần trăm công suất lõi IP (trên 800 MB/s, nhãn [thiết kế]), số tấn công bị chặn theo loại, số message có tag khớp thư viện chuẩn.
 
-#### Cảnh 2: công tơ điện (P0, riêng tấn công giả lệnh là P1)
+#### Cảnh 2: công tơ điện (P2 từ 29/11; code đã xong, kể cả tấn công giả lệnh)
 
 - **Mở màn bằng số liệu:**
   - Ấn Độ thất thoát 15,04 % điện năng ở khâu phân phối năm tài chính 2024-25.
@@ -163,7 +163,7 @@ Phím dùng chung: **F** sửa dữ liệu, **R** phát lại, **I** chèn gói 
 
 - **Nói thẳng:** key đối xứng dùng chung cho cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số; IP lo phần giải mã và kiểm toàn vẹn.
 
-#### Cảnh 4: lưu trữ an toàn (P2)
+#### Cảnh 4: lưu trữ an toàn (P0 từ 29/11)
 
 - **Ghi:** đoạn ghi 10 giây được IP mã hóa trước khi ghi vào `output/sdcard/`. Mỗi file gồm AAD (mã camera, số thứ tự đoạn, mốc thời gian, độ dài), ciphertext và tag.
 - **Tấn công:**
@@ -174,7 +174,7 @@ Phím dùng chung: **F** sửa dữ liệu, **R** phát lại, **I** chèn gói 
   - Luật Bảo vệ dữ liệu cá nhân có hiệu lực từ 01/01/2026. Không nói luật bắt buộc mã hóa, vì chưa xác minh được điều khoản đó.
   - IBM (07/2026): một vụ lộ dữ liệu trung bình tốn 4,99 triệu USD.
 
-#### Cảnh 5: cuộc gọi (P2)
+#### Cảnh 5: cuộc gọi (P0 từ 29/11)
 
 - "Điện thoại" mã hóa khung μ-law 20 ms (160 B, 10 block) bằng pycryptodome; IP giải mã và xác thực ở thiết bị giá rẻ.
 - Server chỉ nghe nhiễu; lật bit làm khung câm.
@@ -253,11 +253,12 @@ Kết quả ghi vào `output/showcase/measurements.json`; màn phụ lục đọ
 |---|---|---|
 | **P0**, trước 04/12 | Nền móng và cửa sổ chuyển cảnh | 6 |
 | P0 | Cảnh camera | 10 |
-| P0 | Cảnh công tơ | 8 |
+| P0 | Cảnh lưu trữ an toàn (nâng từ P2 ngày 29/11) | 6 |
+| P0 | Cảnh cuộc gọi (nâng từ P2 ngày 29/11) | 8–10 |
 | P0 | M1, màn phụ lục, màn tổng kết | 6 |
 | P0 | Kịch bản thuyết trình và bảng số liệu (`showcase.md`) | 2 |
 | **P1**, trong tuần nếu kịp | Cảnh firmware; tấn công giả lệnh của công tơ; M2 | 6 |
-| **P2**, ngay sau 04/12 | Cảnh lưu trữ; cảnh cuộc gọi; M3 và M4 | khoảng 18 |
+| **P2**, ngay sau 04/12 | Cảnh công tơ (hạ từ P0 ngày 29/11: code đã xong, tổng duyệt trên kit và phần thuyết trình làm sau); M3 và M4 | khoảng 4 |
 | **P3**, sau buổi demo | Mã hóa đường truyền qua Ethernet; RTL hỗ trợ độ dài lẻ; wrapper 1 byte mỗi clock hoặc AXI; kênh nạp khóa; chống phát lại trong phần cứng; so sánh với U54 | Lớn |
 
 | Ngày | Việc |
@@ -269,6 +270,8 @@ Kết quả ghi vào `output/showcase/measurements.json`; màn phụ lục đọ
 | 02/12 | M1, màn phụ lục, màn tổng kết. **P0 xong phần code** |
 | 03/12 | Tổng duyệt P0 hai lần; cảnh firmware |
 | 04/12 | Firmware trên kit, giả lệnh, M2; tổng duyệt cuối; kịch bản và README |
+
+**Đổi ưu tiên 29/11/2026** (theo yêu cầu): cảnh lưu trữ và cảnh cuộc gọi lên P0, làm ngay; cảnh công tơ xuống P2. Không cắt phần nào: cảnh công tơ vẫn chạy được ở phím 2.
 
 Nếu trễ, P0 vẫn phải xong trước 04/12. Phần P1 chưa làm được chuyển lên đầu danh sách P2, không bỏ. Đường lùi riêng của P0: chế độ "không mã hóa" của camera hiện bằng nhãn trên khung giữa thay vì thực sự bỏ qua IP.
 

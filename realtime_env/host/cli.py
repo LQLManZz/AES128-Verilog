@@ -405,8 +405,8 @@ def camera_mode(args: argparse.Namespace) -> int:
         channel.close()
 
 
-SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", "P0"), ("3", "Cập nhật firmware", "P1"),
-                   ("4", "Lưu trữ an toàn", "P2"), ("5", "Cuộc gọi", "P2"))
+SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", "P2"), ("3", "Cập nhật firmware", "P1"),
+                   ("4", "Lưu trữ an toàn", "P0"), ("5", "Cuộc gọi", "P0"))
 
 
 def build_showcase(args: argparse.Namespace, channel):
