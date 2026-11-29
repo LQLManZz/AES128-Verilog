@@ -103,7 +103,7 @@ def test_showcase_builds_the_storage_and_call_scenes_with_a_wav(monkeypatch, tmp
         clip.writeframes(np.zeros(800, dtype=np.int16).tobytes())
     ran = []
     monkeypatch.setattr(shell.Shell, "run", lambda self: ran.append(self))
-    assert main(["showcase", "--sim", "model", "--audio", str(path)]) == 0
+    assert main(["showcase", "--sim", "model", "--advanced", "--audio", str(path)]) == 0
     storage, call = ran[0].scenes[3], ran[0].scenes[4]
     assert isinstance(storage, scene_storage.StorageScene) and isinstance(call, scene_call.CallScene)
     assert call._audio_name == "file WAV"
