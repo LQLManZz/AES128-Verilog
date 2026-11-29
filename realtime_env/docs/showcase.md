@@ -52,7 +52,7 @@ python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4   # 
 | G | Đóng đoạn đang ghi ngay (không chờ đủ 10 khung) | không dùng |
 | P | Phát lại cả thẻ: IP mở mọi chunk, kiểm số thứ tự | không dùng |
 | S | Trộm thẻ: xem file trên máy khác (bấm lần nữa để trả) | không dùng |
-| N | Thẻ mới (bộ đếm IV vẫn tăng tiếp) | không dùng |
+| N | Thẻ mới, key mới (bộ đếm IV vẫn tăng tiếp) | không dùng |
 | F | Lật 1 bit giữa một file | Lật 1 bit khung thoại kế tiếp: khung câm |
 | D | Xóa một đoạn | không dùng |
 | R | Đổi chỗ hai đoạn | Phát lại khung thoại 2 giây trước |
@@ -131,7 +131,8 @@ Phím và thông báo đã kiểm với `scene_storage.py`. Camera giữ 1 khung
 - **D** xóa một đoạn: mọi tag còn lại đều đúng, nhưng số đoạn trong AAD lộ chỗ hổng: "thiếu đoạn ...". Đoạn cuối bị xóa cũng lộ, vì camera nhớ mình đã ghi tới đoạn nào.
 - **R** đổi chỗ hai đoạn: "tên file lệch AAD: bị đổi chỗ", vì số đoạn nằm trong AAD đã xác thực.
 - **I** chèn đoạn giả không có key: "TAG FAIL"; đếm vào "sd_fake".
-- **N** thẻ mới khi muốn làm lại; bộ đếm IV vẫn tăng tiếp nên không IV nào lặp.
+- **N** thẻ mới khi muốn làm lại: key mới, nên file chép từ thẻ cũ sang không mở được; bộ đếm IV vẫn tăng tiếp.
+- Thẻ ghi vòng: giữ 6 đoạn mới nhất (khoảng 1 phút), đoạn cũ nhất bị ghi đè, để mỗi lần phát lại chỉ mất dưới một giây trên kit.
 - **Nói thẳng:** key nằm trong camera; ai lấy được cả camera và moi được key thì đọc được thẻ. Ổ đĩa thường dùng XTS; GCM hợp với lưu theo đoạn vì phát hiện được sửa, xóa và đổi chỗ.
 
 **Chuyển cảnh:** "Hình và đoạn ghi đã xong. Giờ đến giọng nói."

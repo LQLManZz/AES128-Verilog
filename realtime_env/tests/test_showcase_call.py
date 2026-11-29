@@ -33,7 +33,7 @@ def test_load_wav_resamples_to_mono_8k(tmp_path):
         clip.setframerate(16000)
         clip.writeframes(np.full(3200 * 2, 1000, dtype=np.int16).tobytes())
     audio = scene_call.load_wav(path)
-    assert len(audio) == 1600 and np.all(audio == 1000)
+    assert len(audio) == 1600 and np.all(audio[2:-2] == 1000)  # The low-pass softens only the edges
 
 
 def test_a_clean_batch_is_heard_and_matches_the_library(scene):
@@ -83,13 +83,27 @@ def test_stat_lines_reach_the_log(tmp_path, scene):
     try:
         scene.on_key("f")
         scene.step()
-        scene._second_started -= 2  # A second has passed
-        scene.step()
+        scene._log_second()
+        scene._log_second()  # A second with no frame still gets a line
     finally:
         run_log.finish()
     text = log.path.read_text(encoding="utf-8")
     assert "STAT    call" in text and "link p95" in text and "câm 1" in text
-    assert "voice_flip" in text
+    assert "voice_flip" in text and "0 khung trong giây vừa qua" in text
+
+
+def test_a_link_error_reaches_the_shell_through_compose(scene):
+    scene._failure = TimeoutError("UART")
+    with pytest.raises(TimeoutError):
+        scene.compose()
+    assert scene.compose().shape == (SCENE_HEIGHT, WIDTH, 3)
+
+
+def test_a_bad_wav_is_a_value_error(tmp_path):
+    path = tmp_path / "bad.wav"
+    path.write_bytes(b"not a wav")
+    with pytest.raises(ValueError):
+        scene_call.load_wav(path)
 
 
 def test_showcase_builds_the_storage_and_call_scenes_with_a_wav(monkeypatch, tmp_path):

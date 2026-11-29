@@ -107,5 +107,33 @@ def test_segments_and_attacks_reach_the_log(tmp_path, scene):
     finally:
         run_log.finish()
     text = log.path.read_text(encoding="utf-8")
-    assert "ghi đoạn 4:" in text and "MB/s" in text and "chunk" in text
+    assert "ghi đoạn 4:" in text and "MB/s trên dây" in text and "tx " in text and "chunk" in text
     assert "sd_modified" in text and "IP mở" in text
+
+
+def test_flip_always_lands_in_ciphertext_and_fake_works_after_it(scene):
+    assert "bị phát hiện" in scene.on_key("f")
+    assert "bị phát hiện" in scene.on_key("i")
+    assert scene._counters.blocked_snapshot() == {"sd_modified": 1, "sd_fake": 1}
+
+
+def test_loop_recording_keeps_the_newest_segments(scene):
+    for _ in range(scene_storage.MAX_SEGMENTS):
+        scene.grab()
+        scene.close_segment()
+    verdicts = scene.play()
+    assert len(scene.files()) == scene_storage.MAX_SEGMENTS and all(v.ok for v in verdicts)
+    assert verdicts[0].segment == 4  # Segments 1..9 written, the newest 6 kept
+
+
+def test_new_card_has_a_new_key(scene):
+    old = scene.files()[0].read_bytes()
+    scene.on_key("n")
+    (scene.folder / "seg_000004.bin").write_bytes(old)
+    assert "TAG FAIL" in scene.play()[0].text
+
+
+def test_a_link_error_reaches_the_shell_through_compose(scene):
+    scene._failure = TimeoutError("UART")
+    with pytest.raises(TimeoutError):
+        scene.compose()

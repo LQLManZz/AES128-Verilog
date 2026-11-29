@@ -147,27 +147,40 @@ def seal_ip(channel, key: bytes, header: Header, payload: bytes, extra_aad: byte
     return Sealed(header, reply.data, reply.tag, extra_aad)
 
 
-def seal_ip_many(channel, key: bytes, items: List[Tuple[Header, bytes, bytes]], on_chunk=None) -> List[Sealed]:
-    """Seals every (header, payload, extra AAD) through the IP in one exchange."""
+def _measure(sizes: Optional[dict], packets, exchange) -> None:
+    """Bytes each way on the link and the time of the exchange, for the run log."""
+    if sizes is not None:
+        sizes.update(tx=framing.wire_bytes(packets), rx=framing.wire_bytes(exchange.responses),
+                     link_s=exchange.elapsed_s)
+
+
+def seal_ip_many(channel, key: bytes, items: List[Tuple[Header, bytes, bytes]], on_chunk=None,
+                 sizes: Optional[dict] = None) -> List[Sealed]:
+    """Seals every (header, payload, extra AAD) through the IP in one exchange. `sizes` gets tx, rx, link_s."""
     if not items:
         return []
     packets = [(CMD_LOAD_KEY, key)]
     for header, payload, extra_aad in items:
         _check(header, payload)
         packets += framing.build_tx(payload, key, header.iv, header.pack() + extra_aad)[1:]  # One key for all
-    replies = framing.split_rx(channel.exchange(packets, "seal", on_chunk).responses)
+    exchange = channel.exchange(packets, "seal", on_chunk)
+    _measure(sizes, packets, exchange)
+    replies = framing.split_rx(exchange.responses)
     if len(replies) != len(items):
         raise ValueError(f"Expected {len(items)} replies, got {len(replies)}")
     return [Sealed(header, reply.data, reply.tag, extra_aad) for (header, _, extra_aad), reply in zip(items, replies)]
 
 
-def open_ip_many(channel, key: bytes, sealed: List[Sealed], on_chunk=None) -> List[Optional[bytes]]:
+def open_ip_many(channel, key: bytes, sealed: List[Sealed], on_chunk=None,
+                 sizes: Optional[dict] = None) -> List[Optional[bytes]]:
     """Opens every message through the IP in one exchange. None where the IP says VERIFY_FAIL."""
     if not sealed:
         return []
     messages = [framing.Message(s.header.iv, s.aad, s.ciphertext, CMD_START_DECRYPT, s.tag) for s in sealed]
     packets = framing.build_decrypt_tx(key, messages, [s.ciphertext for s in sealed], [s.tag for s in sealed])
-    replies = framing.split_rx(channel.exchange(packets, "open", on_chunk).responses)
+    exchange = channel.exchange(packets, "open", on_chunk)
+    _measure(sizes, packets, exchange)
+    replies = framing.split_rx(exchange.responses)
     if len(replies) != len(sealed):
         raise ValueError(f"Expected {len(sealed)} replies, got {len(replies)}")
     return [unpad(s.header, r.data) if r.verified else None for s, r in zip(sealed, replies)]

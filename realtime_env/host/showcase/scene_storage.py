@@ -28,6 +28,7 @@ from .shell import SCENE_HEIGHT, WIDTH
 
 CARD_FOLDER = metrics.MEASUREMENTS.parent.parent / "sdcard"
 SEGMENT_FRAMES = 10
+MAX_SEGMENTS = 6       # Loop recording: the card keeps the newest, so playback stays short
 FRAME_PERIOD_S = 1.0
 THUMB_SIZE = (320, 240)
 JPEG_QUALITY = 60
@@ -104,6 +105,7 @@ class StorageScene:
         self._drawn_at = 0.0
         self._fonts = {size: load_font(size) for size in (15, 19, 34)}
         self._card_ready = False  # The card is wiped on first use, not when the showcase is built
+        self._failure: Optional[Exception] = None  # Raised from compose(), so the shell resyncs the link
 
     # Lifecycle
 
@@ -113,6 +115,7 @@ class StorageScene:
 
     def start(self) -> None:
         self._ensure_card()
+        self._failure = None
         self._source, self._source_name = None, "ảnh tổng hợp, không có camera"
         if self._open_source is not None:
             try:
@@ -147,10 +150,11 @@ class StorageScene:
                 self.grab()
                 if len(self._pending) >= SEGMENT_FRAMES:
                     self.close_segment()
-            except (OSError, TimeoutError, ValueError) as error:  # The window keeps running; the log keeps why
+            except Exception as error:  # Stop, and let compose() hand it to the shell: it resyncs the link
                 run_log.error("storage", error)
-                with self._lock:
-                    self._result, self._result_ok, self._image = f"[!] Ghi lỗi: {error}", False, None
+                self._failure = error if isinstance(error, (OSError, TimeoutError, ValueError)) else \
+                    ValueError(f"{type(error).__name__}: {error}")
+                self._running = False
 
     # The camera
 
@@ -180,8 +184,8 @@ class StorageScene:
             items = [(frame.Header(frame.RECORDER, self._counter.next(), len(piece), frame.KIND_SEGMENT), piece,
                       frame.SegmentInfo(segment, index, len(pieces), stamp).pack())
                      for index, piece in enumerate(pieces)]
-            started = time.perf_counter()
-            sealed = frame.seal_ip_many(self._channel, self._key, items)
+            started, sizes = time.perf_counter(), {}
+            sealed = frame.seal_ip_many(self._channel, self._key, items, sizes=sizes)
             spent = time.perf_counter() - started
             matched = sum(frame.open_soft(self._key, record) == piece for record, (_, piece, _) in zip(sealed, items))
             self._counters.add_messages(ip=len(sealed), checked=len(sealed), matched=matched)
@@ -191,11 +195,14 @@ class StorageScene:
             (self.folder / name).write_bytes(b"".join(record.to_bytes() for record in sealed))
             self.next_segment += 1
             self.written.append(segment)
+            while len(self.written) > MAX_SEGMENTS:  # Loop recording overwrites the oldest segment
+                (self.folder / file_name(self.written.pop(0))).unlink(missing_ok=True)
             self._result, self._result_ok, self._image = f"Đã ghi đoạn {segment}: {len(jpegs)} khung", True, None
             run_log.event("storage", f"ghi đoạn {segment}: {len(jpegs)} khung, {len(payload)} B, {len(sealed)} chunk, "
                                      f"bộ đếm {sealed[0].header.counter}..{sealed[-1].header.counter}, "
                                      f"IP niêm phong {spent * 1e3:.1f} ms ({_mbps(len(payload), spent)} MB/s, "
-                                     f"gồm cả host), thư viện chuẩn mở lại {matched}/{len(sealed)}, file {name}")
+                                     f"gồm cả host), {_wire(sizes)}, thư viện chuẩn mở lại {matched}/{len(sealed)}, "
+                                     f"file {name}")
             return self._result
 
     # The card
@@ -203,7 +210,7 @@ class StorageScene:
     def _fresh_card(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         self._card_ready = True
-        for old in self.folder.glob(_PATTERN):  # Only the scene's own files; a new key could not open them anyway
+        for old in self.folder.glob(_PATTERN):  # Only the scene's own files
             old.unlink()
         self.written, self.verdicts = [], []
 
@@ -220,8 +227,8 @@ class StorageScene:
                 except (ValueError, OSError) as error:
                     parsed.append((path, None, str(error)))
             records = [record for _, recs, _ in parsed if recs for record in recs]
-            started = time.perf_counter()
-            plains = frame.open_ip_many(self._channel, self._key, records)
+            started, sizes = time.perf_counter(), {}
+            plains = frame.open_ip_many(self._channel, self._key, records, sizes=sizes) if records else []
             spent = time.perf_counter() - started
             self._counters.add_messages(ip=len(records))
             verdicts, at = [], 0
@@ -245,7 +252,7 @@ class StorageScene:
                             else f"Phát hiện {len(bad)} chỗ sai: {bad[0].name} {bad[0].text}".strip())
             self._image = None
             run_log.event("storage", f"{what}: {len(verdicts)} file, {len(records)} chunk, IP mở {spent * 1e3:.1f} ms "
-                                     f"({_mbps(size, spent)} MB/s, gồm cả host): "
+                                     f"({_mbps(size, spent)} MB/s, gồm cả host), {_wire(sizes)}: "
                                      + "; ".join(f"{v.name or '-'} {v.text}" for v in self.verdicts))
             return self.verdicts
 
@@ -291,8 +298,9 @@ class StorageScene:
             with self._lock:
                 self._fresh_card()
                 self._pending = []
-                self._result, self._result_ok, self._image = "Thẻ mới, bộ đếm IV vẫn tăng tiếp", True, None
-            run_log.event("storage", f"thẻ mới, đoạn kế tiếp {self.next_segment}")
+                self._key = os.urandom(16)  # A new card gets a new key: nothing from the old card opens on it
+                self._result, self._result_ok, self._image = "Thẻ mới, key mới", True, None
+            run_log.event("storage", f"thẻ mới, key mới, đoạn kế tiếp {self.next_segment}")
             return self._result
         if key in ("f", "d", "r", "i"):
             return self._attack(key)
@@ -306,9 +314,9 @@ class StorageScene:
             middle = files[len(files) // 2]
             if key == "f":
                 kind, data = "sd_modified", bytearray(middle.read_bytes())
-                data[len(data) // 2] ^= 1
+                data[frame.HEADER_BYTES + _INFO_BYTES + 5] ^= 1  # Inside the first chunk's ciphertext
                 middle.write_bytes(bytes(data))
-                done, caught = f"lật 1 bit giữa {middle.name}", "TAG FAIL"
+                done, caught = f"lật 1 bit trong {middle.name}", "TAG FAIL"
             elif key == "d":
                 kind, done, caught = "sd_deleted", f"xóa {middle.name}", "thiếu đoạn"
                 middle.unlink()
@@ -320,9 +328,10 @@ class StorageScene:
                 done, caught = f"đổi chỗ {first.name} và {middle.name}", "đổi chỗ"
             else:
                 kind = "sd_fake"
-                real = frame.read_records(middle.read_bytes(), _INFO_BYTES)[0]
-                fake = dataclasses.replace(real, ciphertext=attacker.random_like(real.ciphertext),
-                                           tag=attacker.random_like(real.tag))
+                header = frame.Header(frame.RECORDER, self._counter.peek + 1000, frame.MAX_PAYLOAD,
+                                      frame.KIND_SEGMENT)  # Made up without the key: needs no file to copy
+                fake = frame.Sealed(header, os.urandom(frame.MAX_PAYLOAD), os.urandom(16),
+                                    frame.SegmentInfo(0, 0, 1, int(time.time())).pack())
                 (self.folder / file_name(0)).write_bytes(fake.to_bytes())
                 done, caught = f"chèn {file_name(0)} giả (không có key)", "TAG FAIL"
             verdicts = self.play(f"phát lại sau tấn công {kind}")
@@ -335,11 +344,17 @@ class StorageScene:
     # Drawing
 
     def compose(self) -> np.ndarray:
+        if self._failure is not None:
+            failure, self._failure = self._failure, None
+            raise failure
         now = time.monotonic()
         if self._image is None or now - self._drawn_at > _REDRAW_S:
-            with self._lock:
-                self._image = self._draw()
-            self._drawn_at = now
+            if self._lock.acquire(blocking=self._image is None):  # While the IP seals, show the last picture
+                try:
+                    self._image = self._draw()
+                finally:
+                    self._lock.release()
+                self._drawn_at = now
         return self._image
 
     def _left(self, index: int) -> int:
@@ -407,6 +422,14 @@ class StorageScene:
                       fill=_GOOD if verdict.ok else _BAD)
         draw.text((left, SCENE_HEIGHT - _GAP - 30), self._result[:60], font=self._fonts[15],
                   fill=_GOOD if self._result_ok else _BAD)
+
+
+def _wire(sizes: dict) -> str:
+    """Bytes on the link each way and the link's own time, as the kit run will be read."""
+    if not sizes:
+        return "link -"
+    return (f"link {sizes['link_s'] * 1e3:.1f} ms, tx {sizes['tx']} B, rx {sizes['rx']} B "
+            f"({_mbps(sizes['tx'] + sizes['rx'], sizes['link_s'])} MB/s trên dây)")
 
 
 def _mbps(size: int, seconds: float) -> str:

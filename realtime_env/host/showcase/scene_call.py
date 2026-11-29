@@ -63,12 +63,22 @@ def mulaw_decode(data: bytes) -> np.ndarray:
 
 def load_wav(path: Path) -> np.ndarray:
     """16-bit PCM WAV as mono int16 at 8 kHz."""
+    try:
+        return _read_wav(path)
+    except (wave.Error, EOFError) as error:  # So the command line shows one line
+        raise ValueError(f"{path}: not a 16-bit PCM WAV ({error})") from error
+
+
+def _read_wav(path: Path) -> np.ndarray:
     with wave.open(str(path), "rb") as clip:
         if clip.getsampwidth() != 2:
             raise ValueError(f"{path}: only 16-bit PCM WAV, got {8 * clip.getsampwidth()}-bit")
         rate, channels = clip.getframerate(), clip.getnchannels()
         samples = np.frombuffer(clip.readframes(clip.getnframes()), dtype=np.int16)
     mono = samples.reshape(-1, channels).mean(axis=1)
+    if rate > RATE:  # A moving average first, so the higher tones do not fold back as noise
+        width = int(np.ceil(rate / RATE))
+        mono = np.convolve(mono, np.ones(width) / width, mode="same")
     if rate != RATE:
         mono = np.interp(np.arange(0, len(mono), rate / RATE), np.arange(len(mono)), mono)
     if len(mono) < FRAME_SAMPLES:
@@ -118,8 +128,10 @@ class CallScene:
         self._server = np.zeros(size, dtype=np.int16)
         self._received = np.zeros(size, dtype=np.int16)
         self._muted = np.zeros(size, dtype=bool)
-        self._link_ms: Deque[float] = deque(maxlen=50)
-        self._latency_ms: Deque[float] = deque(maxlen=50)
+        self._link_ms: List[float] = []      # This second only, for the STAT line
+        self._latency_ms: List[float] = []
+        self._link_shown: Deque[float] = deque(maxlen=50)  # The last 4 s, for the screen
+        self._failure: Optional[Exception] = None
         self._second = BatchResult()
         self._totals = BatchResult()
         self._second_started = time.monotonic()
@@ -141,6 +153,7 @@ class CallScene:
         run_log.event("call", f"bắt đầu: {self._audio_name}, {FRAME_SAMPLES} B mỗi khung 20 ms, {BATCH} khung mỗi lần "
                               f"truyền, loa: {self._speaker_note}")
         self._second, self._second_started = BatchResult(), time.monotonic()
+        self._link_ms, self._latency_ms, self._failure = [], [], None
         self._running = True
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
@@ -151,8 +164,11 @@ class CallScene:
             self._thread.join(timeout=5.0)
             self._thread = None
         if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception as error:  # A vanished audio device must not take the showcase down
+                run_log.event("call", f"đóng loa lỗi: {error}")
             self._stream = None
         t = self._totals
         run_log.event("call", f"dừng: {t.sent} khung gửi, {t.heard} nghe được, {t.muted} bị câm, {t.blocked} gói "
@@ -200,9 +216,13 @@ class CallScene:
                 next_at = time.monotonic()
             try:
                 self.step()
-            except (OSError, TimeoutError, ValueError) as error:
+            except Exception as error:  # Stop, and let compose() hand it to the shell: it resyncs the link
                 run_log.error("call", error)
-                self._note, self._note_ok, self._running = f"[!] {error}", False, False
+                self._failure = error if isinstance(error, (OSError, TimeoutError, ValueError)) else \
+                    ValueError(f"{type(error).__name__}: {error}")
+                self._running = False
+            if time.monotonic() - self._second_started >= 1.0:  # On a timer: a stalled link still gets a line
+                self._log_second()
 
     # One batch: phone, server, device
 
@@ -290,18 +310,21 @@ class CallScene:
                 buffer[-len(new):] = new
             self._link_ms.append(result.link_ms)
             self._latency_ms.append(result.latency_ms)
+            self._link_shown.append(result.link_ms)
             for total in (self._second, self._totals):
                 for name in ("sent", "heard", "muted", "blocked"):
                     setattr(total, name, getattr(total, name) + getattr(result, name))
         if self._stream is not None:
             self._play.append(server if self._listen_server else got)
-        if time.monotonic() - self._second_started >= 1.0:
-            self._log_second()
 
     def _log_second(self) -> None:
         with self._lock:
-            s, links_ms, waits = self._second, list(self._link_ms), list(self._latency_ms)
+            s, links_ms, waits = self._second, self._link_ms, self._latency_ms
             self._second, self._second_started = BatchResult(), time.monotonic()
+            self._link_ms, self._latency_ms = [], []
+        if not links_ms:
+            run_log.stat("call", "0 khung trong giây vừa qua: link đứng hoặc chậm")
+            return
         share = 100 * np.mean(links_ms) / (BATCH * FRAME_SAMPLES / RATE * 1e3) if links_ms else 0.0
         run_log.stat("call", f"{s.sent} khung | nghe {s.heard} | câm {s.muted} | chặn {s.blocked} | "
                              f"link p95 {np.percentile(links_ms, 95):.1f} ms | xử lý p95 {np.percentile(waits, 95):.1f} ms "
@@ -326,6 +349,9 @@ class CallScene:
     # Drawing
 
     def compose(self) -> np.ndarray:
+        if self._failure is not None:
+            failure, self._failure = self._failure, None
+            raise failure
         now = time.monotonic()
         if self._image is None or now - self._drawn_at > _REDRAW_S:
             self._image = self._draw()
@@ -342,7 +368,7 @@ class CallScene:
             waves = (self._original.copy(), self._server.copy(), self._received.copy())
             muted = self._muted.copy()
             totals = dataclasses.replace(self._totals)
-            links_ms, note, note_ok = list(self._link_ms), self._note, self._note_ok
+            links_ms, note, note_ok = list(self._link_shown), self._note, self._note_ok
         for index, samples in enumerate(waves):
             left = self._left(index)
             base[_GAP:SCENE_HEIGHT - _GAP, left:left + _CARD_WIDTH] = _CARD
