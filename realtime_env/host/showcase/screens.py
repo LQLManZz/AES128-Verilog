@@ -42,6 +42,8 @@ KIND_NAMES = {
     "flip": "Lật 1 bit khung camera", "replay": "Phát lại khung camera", "inject": "Chèn khung camera giả",
     "tamper_reading": "Sửa chỉ số công tơ", "replay_command": "Phát lại lệnh", "forge_command": "Giả lệnh",
     "fw_modified": "Firmware bị sửa", "fw_downgrade": "Firmware hạ phiên bản", "fw_fake": "Firmware giả",
+    "sd_stolen": "Trộm thẻ nhớ (chỉ thấy nhiễu)", "sd_modified": "Sửa đoạn ghi", "sd_deleted": "Xóa đoạn ghi",
+    "sd_reordered": "Đổi chỗ đoạn ghi", "sd_fake": "Đoạn ghi giả",
 }
 
 _PAD = 24

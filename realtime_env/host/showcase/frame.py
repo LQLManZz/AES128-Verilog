@@ -2,14 +2,15 @@
 
 import struct
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .. import framing, gcm_model
-from ..protocol import CMD_START_DECRYPT, MAX_DATA_BYTES
+from ..protocol import CMD_LOAD_KEY, CMD_START_DECRYPT, MAX_DATA_BYTES
 
 SC = 0x30
-KIND_VIDEO, KIND_READING, KIND_COMMAND, KIND_FIRMWARE = 1, 2, 3, 4
+KIND_VIDEO, KIND_READING, KIND_COMMAND, KIND_FIRMWARE, KIND_SEGMENT, KIND_VOICE = 1, 2, 3, 4, 5, 6
 CAMERA, METER, HEADEND, VENDOR = b"CAM-0001", b"MTR-0001", b"HES-0001", b"VND-0001"
+RECORDER, PHONE = b"SDC-0001", b"PHN-0001"  # Own device codes: the IVs never meet another scene's
 MAX_PAYLOAD = MAX_DATA_BYTES
 HEADER_BYTES = 16
 
@@ -63,6 +64,22 @@ class FirmwareInfo:
 
 
 @dataclass(frozen=True)
+class SegmentInfo:
+    """The second AAD block of a recorded chunk: segment number, chunk index, chunk total, Unix time."""
+    segment: int
+    index: int
+    total: int
+    time: int
+
+    def pack(self) -> bytes:
+        return struct.pack(">4I", self.segment, self.index, self.total, self.time)
+
+    @classmethod
+    def unpack(cls, block: bytes) -> "SegmentInfo":
+        return cls(*struct.unpack(">4I", block))
+
+
+@dataclass(frozen=True)
 class Sealed:
     header: Header
     ciphertext: bytes
@@ -72,6 +89,26 @@ class Sealed:
     @property
     def aad(self) -> bytes:
         return self.header.pack() + self.extra_aad
+
+    def to_bytes(self) -> bytes:
+        """Header, extra AAD, padded ciphertext, tag: how a record sits in a file."""
+        return self.aad + self.ciphertext + self.tag
+
+
+def read_records(data: bytes, extra_aad_bytes: int) -> List[Sealed]:
+    """Splits a file of to_bytes() records. ValueError when a record is cut short or a header is malformed."""
+    records, at = [], 0
+    while at < len(data):
+        header = Header.unpack(data[at:at + HEADER_BYTES])
+        body = header.length + -header.length % framing.BLOCK_BYTES
+        end = at + HEADER_BYTES + extra_aad_bytes + body + framing.BLOCK_BYTES
+        if end > len(data):
+            raise ValueError(f"Record at byte {at} is cut short")
+        extra = data[at + HEADER_BYTES:at + HEADER_BYTES + extra_aad_bytes]
+        cipher_at = at + HEADER_BYTES + extra_aad_bytes
+        records.append(Sealed(header, data[cipher_at:cipher_at + body], data[cipher_at + body:end], extra))
+        at = end
+    return records
 
 
 def unpad(header: Header, plain: bytes) -> bytes:
@@ -108,6 +145,20 @@ def seal_ip(channel, key: bytes, header: Header, payload: bytes, extra_aad: byte
     packets = framing.build_tx(payload, key, header.iv, header.pack() + extra_aad)
     reply, = framing.split_rx(channel.exchange(packets, "seal").responses)
     return Sealed(header, reply.data, reply.tag, extra_aad)
+
+
+def seal_ip_many(channel, key: bytes, items: List[Tuple[Header, bytes, bytes]], on_chunk=None) -> List[Sealed]:
+    """Seals every (header, payload, extra AAD) through the IP in one exchange."""
+    if not items:
+        return []
+    packets = [(CMD_LOAD_KEY, key)]
+    for header, payload, extra_aad in items:
+        _check(header, payload)
+        packets += framing.build_tx(payload, key, header.iv, header.pack() + extra_aad)[1:]  # One key for all
+    replies = framing.split_rx(channel.exchange(packets, "seal", on_chunk).responses)
+    if len(replies) != len(items):
+        raise ValueError(f"Expected {len(items)} replies, got {len(replies)}")
+    return [Sealed(header, reply.data, reply.tag, extra_aad) for (header, _, extra_aad), reply in zip(items, replies)]
 
 
 def open_ip_many(channel, key: bytes, sealed: List[Sealed], on_chunk=None) -> List[Optional[bytes]]:
