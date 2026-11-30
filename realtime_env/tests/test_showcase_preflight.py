@@ -61,3 +61,13 @@ def test_the_window_explains_a_kit_error_too():
     window._enter(0)
     window._fail(TimeoutError(TIMEOUT))
     assert "bấm reset" in window._error
+
+
+@pytest.mark.parametrize("text, hint", [("No serial/COM ports found! Please check FPGA USB connection.", "Cắm USB"),
+                                        ("could not open port 'COM99': FileNotFoundError", "bỏ -p")])
+def test_a_port_that_does_not_open_gets_its_hint_in_the_terminal(monkeypatch, capsys, text, hint):
+    def no_port(*args, **kwargs):
+        raise OSError(text)
+    monkeypatch.setattr(cli.links, "open_channel", no_port)
+    assert cli.main(["showcase", "--control-port", "0"]) == 1
+    assert hint in capsys.readouterr().out

@@ -443,9 +443,15 @@ def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
 def showcase_mode(args: argparse.Namespace) -> int:
     if args.sim == "rtl":
         raise ValueError("Showcase cần thời gian thực: dùng --sim emu hoặc model")
-    channel = links.open_channel(args.link, args.sim, link_options(args), bytes(16))  # 16 B picks AES-128
+    from .showcase import preflight
+    try:
+        channel = links.open_channel(args.link, args.sim, link_options(args), bytes(16))  # 16 B picks AES-128
+    except (OSError, ValueError) as error:  # No port, wrong port: the same hint the preflight gives
+        hinted = preflight.explain(error)
+        if hinted == str(error):
+            raise
+        raise type(error)(hinted) from error
     if args.sim is None:  # On the kit: the failures met in past runs show here, before the window opens
-        from .showcase import preflight
         try:
             print(f"[+] {preflight.check(channel)}")
         except BaseException:
