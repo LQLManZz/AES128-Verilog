@@ -13,7 +13,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .. import run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _MUTED, _TEXT, _WARN, load_font
+from . import control as remote_control
 
 WINDOW = "AES-128-GCM showcase"
 WIDTH = 1472              # The width of the camera window at 640x480
@@ -70,8 +72,10 @@ class Placeholder:
 
 class Shell:
     def __init__(self, scenes: List, screens: Screens, subtitle: str,
-                 on_error: Optional[Callable[[], None]] = None, on_exit: Optional[Callable[[], None]] = None):
+                 on_error: Optional[Callable[[], None]] = None, on_exit: Optional[Callable[[], None]] = None,
+                 control=None):
         self.scenes = scenes
+        self._control = control  # A ControlServer: attacks typed on another machine, answered on this thread
         self._on_error, self._on_exit = on_error, on_exit
         self._screens = screens
         self._subtitle = subtitle
@@ -145,6 +149,29 @@ class Shell:
                     self._say(reply)
         return True
 
+    def remote(self, text: str, peer: str = "") -> str:
+        """A command from the control port: the same keys a person at the window would press."""
+        keys, error = remote_control.resolve(text)
+        if error:
+            return error
+        reply = ""
+        for key in keys:
+            if key in [scene.key for scene in self.scenes] or key in ("0", "t"):
+                self.handle(ord(key))
+                reply = f"Đang ở cảnh {self.scene.key}: {self.scene.title}" if key not in ("0", "t") else (
+                    f"Màn {key.upper()} {'đang mở' if self._screen else 'đã đóng'}")
+            elif not self._running:
+                reply = f"Cảnh {self.scene.title} đang dừng"
+            else:
+                try:
+                    reply = self.scene.on_key(key) or "Cảnh không phản hồi lệnh này"
+                except _SCENE_ERRORS as error:
+                    self._fail(error)
+                    reply = f"[!] {error}"
+        self._say(f"Từ xa: {reply}")
+        run_log.event("remote", f"{peer or 'cổng điều khiển'}: {text} -> {reply}")
+        return reply
+
     def _toggle_screen(self, name: str) -> None:
         if name not in self._screens:
             self._say(f"Chưa có màn {name.upper()}")
@@ -209,6 +236,8 @@ class Shell:
                 cv2.imshow(WINDOW, self.compose())
                 spent_ms = (time.perf_counter() - started) * 1e3
                 key = cv2.waitKey(max(_REDRAW_MS - int(spent_ms), 1))
+                if self._control is not None:
+                    self._control.serve_pending(self.remote)
                 if not self.handle(key) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                     break
         finally:

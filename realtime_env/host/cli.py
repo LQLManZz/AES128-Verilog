@@ -30,7 +30,7 @@ LOG_DIR_ENV = "REALTIME_ENV_LOG_DIR"  # Tests point this at a temporary folder
 LOCKED_COMMANDS = ("selftest", "wifi-test", "sample")
 # Everything the plain menu can ask for. Any other option needs --advanced
 OPEN_OPTIONS = {"--link", "--sim", "--key", "--iv", "--aad", "-p", "--port", "--size", "--quality",
-                "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag"}
+                "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag", "--control-port"}
 OPEN_SIMS = (None, "model")
 LOGGED_COMMANDS = ("raw", "image", "camera", "showcase", "selftest")
 
@@ -409,7 +409,7 @@ SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", 
                    ("4", "Lưu trữ an toàn", "P0"), ("5", "Cuộc gọi", "P0"))
 
 
-def build_showcase(args: argparse.Namespace, channel):
+def build_showcase(args: argparse.Namespace, channel, control=None):
     """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start()."""
     from . import camera
     from .showcase import metrics, scene_call, scene_camera, scene_firmware, scene_meter, scene_storage, screens, shell  # OpenCV
@@ -434,18 +434,42 @@ def build_showcase(args: argparse.Namespace, channel):
     return shell.Shell(scenes, {
         "0": lambda: screens.draw_lines("Tổng kết", screens.summary_lines(counters, source), size),
         "t": lambda: screens.draw_lines("Phụ lục kỹ thuật", screens.appendix_lines(metrics.load_measurements()), size),
-    }, channel.label, on_error=channel.reset, on_exit=log_summary)
+    }, channel.label, on_error=channel.reset, on_exit=log_summary, control=control)
 
 
 def showcase_mode(args: argparse.Namespace) -> int:
     if args.sim == "rtl":
         raise ValueError("Showcase cần thời gian thực: dùng --sim emu hoặc model")
     channel = links.open_channel(args.link, args.sim, link_options(args), bytes(16))  # 16 B picks AES-128
+    control = open_control(args.control_port)
     try:
-        build_showcase(args, channel).run()
+        build_showcase(args, channel, control).run()
     finally:
         channel.close()
+        if control is not None:
+            control.close()
     return 0
+
+
+def open_control(port: int):
+    """The control port for remote attacks (127.0.0.1 only: SSH brings the remote person in). None when off."""
+    from .showcase import control
+    if not port:
+        return None
+    try:
+        server = control.ControlServer(port)
+    except OSError as error:  # Another showcase holds the port: the window still runs, without remote attacks
+        print(f"[!] Không mở được cổng điều khiển {port}: {error}")
+        run_log.event("remote", f"không mở được cổng {port}: {error}")
+        return None
+    print(f"[+] Tấn công từ xa: ssh vào máy này rồi chạy  python realtime_env/main.py attack  (cổng {server.port})")
+    run_log.info("remote", f"cổng điều khiển 127.0.0.1:{server.port}")
+    return server
+
+
+def attack_mode(args: argparse.Namespace) -> int:
+    from .showcase import control
+    return control.attack_console(args.words, args.control_port)
 
 
 def selftest_mode(args: argparse.Namespace) -> int:
@@ -552,6 +576,13 @@ def build_parser() -> argparse.ArgumentParser:
     showcase_cmd.add_argument("--camera-index", type=int, default=0, help="Camera number (default: 0)")
     showcase_cmd.add_argument("--size", type=parse_size, default=(640, 480), help="Frame size WIDTHxHEIGHT (default: 640x480)")
     showcase_cmd.add_argument("--audio", help="16-bit PCM WAV for the call scene (default: a synthetic voice)")
+    showcase_cmd.add_argument("--control-port", type=int, default=47800,
+                              help="127.0.0.1 port for remote attacks over SSH (default: 47800, 0: off)")
+
+    attack_cmd = commands.add_parser("attack", help="Send an attack to the running showcase (run it over SSH)")
+    attack_cmd.add_argument("words", nargs="*", help="SCENE ACTION, e.g. camera flip; nothing: a prompt")
+    attack_cmd.add_argument("--control-port", type=int, default=47800, help="The showcase's control port")
+
 
     selftest_cmd = commands.add_parser("selftest", help="NIST vectors through the link")
     add_link_options(selftest_cmd)
@@ -620,6 +651,8 @@ def dispatch(args: argparse.Namespace) -> int:
         return showcase_mode(args)
     if args.command == "selftest":
         return selftest_mode(args)
+    if args.command == "attack":
+        return attack_mode(args)
     if args.command == "wifi-test":
         return wifi_test_mode(args)
     image_io.make_sample(args.output, args.size)
