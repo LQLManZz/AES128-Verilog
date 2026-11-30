@@ -17,6 +17,8 @@ RUN_ROOT = REPO_ROOT / "realtime_env" / "output" / "rtl_sim"
 DEFAULT_QUESTA = Path(r"C:\Microchip\Libero_SoC_2026.1\Libero_SoC\QuestaSim_Pro\win64")
 TESTBENCH = "tb_aes256_stream"   # UART and SPI
 FX2_TESTBENCH = "tb_fx2_stream"
+FT245_TESTBENCH = "tb_ft245_stream"
+FT245_LINKS = {"ft245": 1, "ft245a": 0}  # SYNC_FIFO of the testbench
 SIM_TIMEOUT_S = 3600
 READ_MARGIN = 512  # Replies trail the data by about one message
 
@@ -25,7 +27,7 @@ _compiled = set()
 
 @dataclass
 class SimConfig:
-    link: str = "spi"  # "spi", "uart" or "fx2"
+    link: str = "spi"  # "spi", "uart", "fx2", "ft245" (synchronous FIFO) or "ft245a" (asynchronous)
     sclk_mhz: float = 40.0
     baud: int = DEFAULT_BAUD_RATE
     window: int = BURST_MESSAGES
@@ -36,6 +38,10 @@ class SimConfig:
             return f"SPI mode 0, SCLK {self.sclk_mhz:g} MHz"
         if self.link == "fx2":
             return "FX2LP slave FIFO 8-bit, IFCLK 25 MHz, USB 40 MB/s"
+        if self.link == "ft245":
+            return "FT232H FT245 sync FIFO, CLKOUT 60 MHz, USB 40 MB/s"
+        if self.link == "ft245a":
+            return "FT232H FT245 async FIFO, clk 50 MHz, USB 40 MB/s"
         uart_clock = f", UART clock {self.uart_clk_mhz:g} MHz" if self.uart_clk_mhz else ""
         return f"UART 8N1, {self.baud:,} baud{uart_clock}"
 
@@ -76,10 +82,11 @@ def _compile(key_bits: int) -> str:
     _run("vlog", "-quiet", "-sv", "-work", library, "-f", core)
     _run("vlog", "-quiet", "-sv", "-work", library, f"{common}/protocol_pkg.sv")
     for name in ("uart_rx", "uart_tx", "uart_cdc_link", "packet_parser", "packet_builder", "byte_fifo", "spi_link",
-                 "fx2_fifo_link", "aes_gcm_engine", "aes_uart_cdc_wrapper", "aes_fx2_wrapper"):
+                 "fx2_fifo_link", "ft245_sync_link", "ft245_async_link", "aes_gcm_engine", "aes_uart_cdc_wrapper",
+                 "aes_fx2_wrapper", "aes_ft245_wrapper"):
         _run("vlog", "-quiet", "-sv", "-work", library, f"{common}/{name}.sv")
     _run("vlog", "-quiet", "-sv", "-work", library, f"{variant_dir}/aes{key_bits}_spi_wrapper.sv")
-    for bench in (TESTBENCH, FX2_TESTBENCH):
+    for bench in (TESTBENCH, FX2_TESTBENCH, FT245_TESTBENCH):
         _run("vlog", "-quiet", "-sv", "-work", library, f"realtime_env/rtl/aes256/{bench}.sv")
     _compiled.add(key_bits)
     return library
@@ -146,6 +153,8 @@ def run_stream(packets: List[Packet], name: str, config: SimConfig) -> SimResult
 
     if config.link == "fx2":
         bench = [FX2_TESTBENCH, f"-gKEY_BITS={key_bits}"]
+    elif config.link in FT245_LINKS:
+        bench = [FT245_TESTBENCH, f"-gKEY_BITS={key_bits}", f"-gSYNC_FIFO={FT245_LINKS[config.link]}"]
     else:
         bench = [TESTBENCH, f"-gUSE_SPI={int(config.link == 'spi')}", f"-gKEY_BITS={key_bits}",
                  f"-gSCLK_PS={round(1e6 / config.sclk_mhz)}", f"-gBAUD_RATE={config.baud}",

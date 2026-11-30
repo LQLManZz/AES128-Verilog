@@ -181,3 +181,20 @@
   - `export_bitstreams.tcl` đã ghi `aes256_fx2_top.job` (digest fabric `445033f5…`) và `aes128_fx2_top.job`. Timing sau export không đổi. Lần đầu export lỗi vì thư mục `bitstreams` mang thuộc tính read-only của Windows; đã gỡ bằng `attrib -R`.
   - Chưa nối FX2LP thật. Hằng số `pyusb`, alternate setting mặc định của FX2LP lấy theo TRM, chưa thử trên chip.
   - Các file không có trong git trong `esp32_bridge/` (`src/secrets.h`, `.pio/`, `sdkconfig.esp32_bridge`) vẫn còn trên đĩa; `.gitignore` giữ nguyên để `secrets.h` không bị commit.
+
+---
+
+## Update Entry: 2026-11-30 — Thêm `ft245`, `ft245a`: FT232H ở chế độ FIFO kiểu FT245
+- **Date:** 2026-11-30
+- **Changed Files:**
+  - `realtime_env/rtl/common/ft245_sync_link.sv`, `ft245_async_link.sv`, `aes_ft245_wrapper.sv`, `aes_ft245.pdc`, `aes_ft245.sdc`, `aes_ft245_async.sdc`, `build_ft245.tcl` (Created)
+  - `realtime_env/rtl/aes256/aes256_ft245_top.sv`, `realtime_env/rtl/aes128/aes128_ft245_top.sv`, `realtime_env/rtl/aes256/tb_ft245_stream.sv` (Created)
+  - `realtime_env/host/ft245_link.py`, `realtime_env/tests/test_ft245.py`, `realtime_env/docs/ft232h_interfaces.md` (Created)
+  - `realtime_env/host/links.py`, `emulator.py`, `cli.py`, `menu.py`, `rtl_sim.py`, `realtime_env/tests/test_cli.py`
+- **Reason:** Người dùng đã mua module FT232H để tăng băng thông PC ↔ FPGA và muốn wrapper cho các chuẩn giao tiếp của nó.
+- **Impact Summary:**
+  - FT232H có UART, FT245 FIFO bất đồng bộ và đồng bộ, MPSSE (SPI, I2C, JTAG), FT1248, bit-bang. `spi30` đã dùng MPSSE; hai chế độ FIFO nay có wrapper riêng. Chi tiết, nối dây J10 và cài EEPROM trong `docs/ft232h_interfaces.md`.
+  - `ft245`: FIFO đồng bộ, link và engine chạy trên CLKOUT 60 MHz. `ft245a`: FIFO bất đồng bộ trên clk 50 MHz, không có clock nào phải đạt timing I/O.
+  - RTL với mô hình FT232H, ảnh 64×64 AES-256: `ft245` 1,239 ms (21,6 MB/s tổng hai chiều), `ft245a` 4,067 ms, so với 2,262 ms của `fx2`. Mọi lần chạy khớp `gcm_model`, không vi phạm giao thức.
+  - `selftest --sim rtl` AES-128 3/3 PASS và `--sim emu` AES-256 4/4 PASS trên cả hai link.
+  - Chưa nối FT232H thật. Timing 60 MHz của `ft245` chưa qua Libero ở commit này.

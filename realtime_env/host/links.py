@@ -21,6 +21,7 @@ _RX_BUFFER_BYTES = 1 << 16  # Must hold a whole window of replies while the host
 UART_RX_BUDGET = 1900
 # The FX2LP and the FPGA both stop the sender when full, and fx2_link fetches EP6 on its own thread
 FX2_RX_BUDGET = 1 << 30
+FT245_RX_BUDGET = FX2_RX_BUDGET  # Same for the FT232H FIFO modes and ft245_link
 _START_REPLY_BYTES = 2 + MAX_DATA_BYTES + 2 + 16 + 2 + 1  # CIPHERTEXT, AUTH_TAG and VERIFY_RESULT at most
 MAX_REPORTED_DIFFERENCES = 5
 
@@ -29,7 +30,7 @@ MAX_REPORTED_DIFFERENCES = 5
 class Preset:
     """One --link choice."""
     label: str
-    transport: str  # "uart", "fx2" or "ft232h"
+    transport: str  # "uart", "fx2", "ft232h" (SPI), "ft245" or "ft245a" (FT232H FIFO, sync or async)
     baud: int = 0
     uart_clk_mhz: float = 0.0  # Non-zero: UART on its own clock, as in aes_uart_12m_top
     sclk_mhz: float = 0.0
@@ -39,6 +40,8 @@ LINKS = {
     "uart12m": Preset("UART 12 Mbaud", "uart", baud=12_000_000, uart_clk_mhz=120.0),
     "fx2": Preset("USB 2.0 qua FX2LP (CY7C68013A)", "fx2"),
     "spi30": Preset("SPI 30 MHz qua FT232H", "ft232h", sclk_mhz=30.0),
+    "ft245": Preset("USB 2.0 qua FT232H, FIFO đồng bộ 60 MHz", "ft245"),
+    "ft245a": Preset("USB 2.0 qua FT232H, FIFO bất đồng bộ", "ft245a"),
 }
 
 
@@ -202,7 +205,7 @@ class RtlChannel:
     def __init__(self, preset: Preset, window: int):
         from . import rtl_sim  # It imports this module
         self._rtl_sim = rtl_sim
-        link = {"uart": "uart", "fx2": "fx2"}.get(preset.transport, "spi")
+        link = {"uart": "uart", "fx2": "fx2", "ft245": "ft245", "ft245a": "ft245a"}.get(preset.transport, "spi")
         self._config = rtl_sim.SimConfig(link, preset.sclk_mhz or rtl_sim.SimConfig.sclk_mhz,
                                          preset.baud or rtl_sim.SimConfig.baud, window, preset.uart_clk_mhz)
         self.label = f"RTL QuestaSim, không phải board | {self._config.describe()}, burst {window} message"
@@ -294,6 +297,16 @@ def open_channel(link: str, sim: Optional[str], options: Options, key: bytes):
         return HardwareChannel(f"{preset.label}, {options.fx2_id}", client,
                                lambda client, packets, on_chunk: stream(client, packets, on_chunk, window,
                                                                         FX2_RX_BUDGET))
+
+    if preset.transport in ("ft245", "ft245a"):
+        from . import ft245_link
+        sync = preset.transport == "ft245"
+        client = ft245_link.open_link(options.ftdi_url, sync, options.timeout)
+        run_log.event("port", f"FT232H {options.ftdi_url}, FIFO {'đồng bộ' if sync else 'bất đồng bộ'}, "
+                              f"timeout {options.timeout} s")
+        return HardwareChannel(f"{preset.label}, {options.ftdi_url}", client,
+                               lambda client, packets, on_chunk: stream(client, packets, on_chunk, window,
+                                                                        FT245_RX_BUDGET))
 
     from . import spi_link
     client = spi_link.Ft232hLink(options.ftdi_url, int(preset.sclk_mhz * 1e6))

@@ -543,7 +543,7 @@ def add_link_options(parser: argparse.ArgumentParser) -> None:
                         help=f"Messages sent before reading their replies, 1 = stop-and-wait (default: {BURST_MESSAGES})")
     parser.add_argument("-p", "--port", help="Serial port for uart12m (default: auto-detect)")
     parser.add_argument("-t", "--timeout", type=float, default=3.0, help="Reply timeout in seconds (default: 3.0)")
-    parser.add_argument("--ftdi-url", default="ftdi://ftdi:232h/1", help="pyftdi URL for spi30 (default: ftdi://ftdi:232h/1)")
+    parser.add_argument("--ftdi-url", default="ftdi://ftdi:232h/1", help="pyftdi URL for spi30, ft245, ft245a (default: ftdi://ftdi:232h/1)")
     parser.add_argument("--fx2-id", default="04b4:8613",
                         help="VID:PID of the FX2LP for fx2 (default: 04b4:8613, the chip without firmware)")
 
@@ -676,6 +676,8 @@ def start_log(args: argparse.Namespace, argv: List[str]) -> None:
         speed = f"{preset.baud} baud"
     elif preset.sclk_mhz:
         speed = f"SCLK {preset.sclk_mhz} MHz"
+    elif preset.transport in ("ft245", "ft245a"):
+        speed = f"USB 2.0, {args.ftdi_url}"
     else:
         speed = f"USB 2.0, {args.fx2_id}"
     run_log.info("start", "main.py " + " ".join(argv))

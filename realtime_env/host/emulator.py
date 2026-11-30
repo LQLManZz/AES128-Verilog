@@ -28,6 +28,9 @@ _EFFICIENCY = {"uart12m": 0.868, "spi30": 0.965}
 # fx2: bytes in plus bytes out per second through aes_gcm_engine behind fx2_fifo_link,
 # tb_fx2_stream with USB at 40 MB/s: 26 796 B in 2.262 ms for the 64x64 image
 FX2_SHARED_RATE = 11.85e6
+# ft245 / ft245a: the same, behind ft245_sync_link (engine on CLKOUT, 60 MHz) and ft245_async_link,
+# tb_ft245_stream: 26 796 B in 1.239 ms and 4.067 ms for the 64x64 image
+FT245_SHARED_RATES = {"ft245": 21.62e6, "ft245a": 6.59e6}
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,8 @@ def profile_of(link: str, host_hop: bool = True) -> Profile:
     trip = USB_RTT_S if host_hop else 0.0
     if preset.transport == "fx2":
         return Profile(FX2_SHARED_RATE, trip, shared=True)
+    if link in FT245_SHARED_RATES:
+        return Profile(FT245_SHARED_RATES[link], trip, shared=True)
     wire = preset.baud / 10 if preset.baud else preset.sclk_mhz * 1e6 / 8
     return Profile(wire * _EFFICIENCY[link], trip)
 

@@ -17,7 +17,7 @@ DEFAULTS = {"size": "640x480", "quality": "70", "fps": "0"}
 PROMPTS = {
     "header": "AES-GCM | {link} | {port}",
     "pick": "> ",
-    "link": "Đường truyền [1 UART 12M, 2 USB FX2LP, 3 SPI 30 FT232H] (1): ",
+    "link": "Đường truyền [1 UART 12M, 2 USB FX2LP, 3 SPI 30 FT232H, 4 FIFO sync FT232H, 5 FIFO async FT232H] (1): ",
     "run_on": "Chạy trên [1 FPGA, 2 Sim] (1): ",
     "run_on_advanced": "Chạy trên [1 FPGA, 2 Sim, 3 Giả lập emu{rtl}] (1): ",
     "size": "Độ phân giải WxH ({def}): ",
@@ -42,7 +42,7 @@ PROMPTS = {
 MODES = (("camera", "Camera"), ("image", "Img"), ("raw", "Raw text"), ("showcase", "Showcase"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
 EXIT_LABEL = "Exit"
-LINK_ORDER = ("uart12m", "fx2", "spi30")
+LINK_ORDER = ("uart12m", "fx2", "spi30", "ft245", "ft245a")
 SIM_ORDER = ("", "model", "emu", "rtl")
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _SIZE = re.compile(r"^\d{1,5}x\d{1,5}$", re.IGNORECASE)

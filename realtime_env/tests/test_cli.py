@@ -183,7 +183,7 @@ def test_tampered_raw_file_is_not_written(tmp_path):
 
 def test_every_link_has_a_preset():
     assert {name: (preset.baud, preset.sclk_mhz) for name, preset in links.LINKS.items()} == {
-        "uart12m": (12_000_000, 0.0), "fx2": (0, 0.0), "spi30": (0, 30.0),
+        "uart12m": (12_000_000, 0.0), "fx2": (0, 0.0), "spi30": (0, 30.0), "ft245": (0, 0.0), "ft245a": (0, 0.0),
     }
 
 
