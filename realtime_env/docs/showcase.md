@@ -63,6 +63,39 @@ Các tấn công F, D, R, I của cảnh lưu trữ cần ít nhất 3 đoạn t
 
 Phím F, R, I của camera chỉ có tác dụng khi E2EE đang bật; thanh chân trang báo "Bật E2EE trước (phím E)" nếu quên. Phím R của camera báo "Chưa có khung cũ để phát lại" nếu bấm trong khoảng 5 giây đầu sau khi bật E2EE. Phím R của công tơ báo "Chưa bắt được lệnh cắt điện nào để phát lại" nếu chưa từng bấm C.
 
+### Tấn công từ máy khác
+
+Người tấn công ngồi ở máy khác. Có hai mức; cả hai chạy được với `--sim model` hoặc `--sim emu`, chưa tổng duyệt trên kit.
+
+**Mức 1: điều khiển qua SSH.** Showcase mở cổng điều khiển `127.0.0.1:47800` (tắt bằng `--control-port 0`). Cổng chỉ nghe trong máy, nên người ở xa phải vào bằng SSH với tài khoản riêng:
+
+```bash
+ssh demo@<IP máy demo>
+python realtime_env/main.py attack camera flip     # một lệnh
+python realtime_env/main.py attack                 # dấu nhắc attack>, gõ help để xem lệnh
+```
+
+- Lệnh là `<cảnh> <hành động>`: `camera e2ee|flip|replay|inject`, `meter cut|restore|flip|replay|inject`, `firmware install|flip|downgrade|inject`, `storage record|play|steal|newcard|flip|delete|swap|inject`, `call flip|replay|inject|speaker`, hoặc `summary`, `appendix`.
+- Cửa sổ chuyển sang cảnh đó và bấm đúng phím của cảnh, thanh chân trang ghi "Từ xa: ...", log ghi một dòng `EVENT remote` kèm địa chỉ người gửi.
+- Dữ liệu không rời máy demo: SSH chỉ là kênh điều khiển kẻ tấn công vốn đã nằm trong cảnh (đám mây, máy chủ ở giữa).
+
+**Mức 2: máy chuyển tiếp thật ở giữa.** Máy của người tấn công chạy relay; showcase gửi mọi gói đi qua vùng không tin cậy sang máy đó rồi nhận lại:
+
+```bash
+python realtime_env/main.py relay                         # trên máy tấn công, nghe 0.0.0.0:47900
+python realtime_env/main.py showcase --relay <IP máy tấn công>   # trên máy demo
+```
+
+- Tại dấu nhắc `relay>` gõ `flip`, `replay`, `inject` hoặc `drop`, có thể kèm luồng: `camera`, `call`, `firmware`, `meter-up`, `meter-down` (bỏ trống là batch kế tiếp). `quiet` ẩn dòng của từng batch, `quit` thoát. Người tấn công có thể vào máy relay bằng SSH.
+- Relay chỉ thấy những gì một máy chủ nghe lén thấy: header AAD rõ, ciphertext, tag. Nó không có key.
+- Showcase phân loại theo kết quả, không theo lời relay: gói bị sửa (`net_modified`) và gói giả (`net_forged`) do IP từ chối, gói phát lại (`net_replay`) do bộ đếm chặn (firmware cũ do kiểm phiên bản trong AAD), gói mất (`net_dropped`) làm khung câm, khung camera lỗi tag, chỉ số hoặc lệnh không tới. Màn tổng kết có bốn dòng "... (máy giữa)".
+- Mở cổng 47900 ở tường lửa máy tấn công. Máy relay ghi log riêng `logs/*relay*`.
+
+**Giới hạn, nói thẳng khi trình bày:**
+- Mức 2 vẫn chỉ có một kit: camera và app chủ nhà cùng chạy trên máy demo, nhưng byte thật sự đi ra mạng và quay về. Cảnh lưu trữ không đi qua relay (thẻ nhớ không có "đường giữa").
+- SSH vào máy giữ key (máy demo ở vai thiết bị) là thua; mô hình đe dọa của E2EE là máy chủ ở giữa bị chiếm, không phải đầu cuối.
+- Relay dừng hoặc mất mạng thì batch đó báo lỗi như link chết; batch sau tự nối lại.
+
 ## 2. Kịch bản theo phút
 
 | Phần | Thời lượng | Phím | Ghi chú |
@@ -312,6 +345,10 @@ Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn
 **"Firmware dùng khóa chung thì sao?"** (§4.3)
 - Key đối xứng dùng chung cho cả dòng sản phẩm thì lộ ở một máy là lộ cả dòng. Sản phẩm thật thêm chữ ký số.
 
+**"Tấn công qua SSH có thật không, hay vẫn là bấm phím?"**
+- Mức 1 chỉ đổi người bấm: người ở máy khác gửi lệnh qua SSH, dữ liệu vẫn ở máy demo.
+- Mức 2 có máy thật ở giữa: byte của camera, cuộc gọi, firmware, công tơ đi qua máy đó, và nó sửa, phát lại, chèn hoặc nuốt gói mà không có key. IP và bộ đếm vẫn chặn. Đây đúng là mô hình đe dọa của E2EE: máy chủ ở giữa bị chiếm.
+
 **"Số trên màn hình là thật hay giả lập?"**
 - Mọi số mang nhãn. [kit] là đo trên bo mạch, [giả lập] là chạy `--sim`, [thiết kế] là số lý thuyết (800 MB/s của lõi [B-3]), [RTL] là đo bằng mô phỏng QuestaSim, [ngoài] là nguồn bên ngoài, [ước tính] là chưa đo (Fmax 98 MHz).
 
@@ -321,4 +358,5 @@ Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn
 - [ ] Chạy thử `showcase --sim model` và `--advanced showcase --sim emu`: các cảnh có hiện, F, R, I, C, D và các phím G, P, S, N, A của hai cảnh mới đều có phản hồi.
 - [ ] Trên kit: cổng COM đúng, key mới mỗi lần mở; số 3.4 đã điền, hoặc bảng vẫn ghi "chờ đo" và không nói số đó.
 - [ ] Có sẵn video (`--source`) phòng khi webcam hỏng.
+- [ ] Nếu demo tấn công từ máy khác: máy demo bật OpenSSH Server và có tài khoản cho người tấn công; `attack summary` qua SSH chuyển được màn. Với mức 2: máy tấn công mở cổng 47900, `showcase --relay <IP>` hiện dòng "qua máy chuyển tiếp", gõ `flip call` thấy khung câm.
 - [ ] Nhìn lại màn T: M1 hiện đủ (nếu hiện "chưa đo", chạy lại `python -m host.core_latency`).

@@ -184,6 +184,10 @@ Hoặc chọn `4 Showcase` trong menu. `--sim model` chạy không cần kit; `-
 
 Cuộc gọi dùng giọng tổng hợp, hoặc WAV 16 bit qua `--advanced showcase --audio clip.wav`; `pip install sounddevice` để nghe qua loa. Cảnh lưu trữ ghi vào `output/sdcard/` và xóa file `seg_*.bin` cũ ở lần ghi đầu. Log ghi thời gian và MB/s của mỗi đoạn ghi, mỗi lần phát lại thẻ, và một dòng `STAT call` mỗi giây.
 
+Tấn công từ máy khác, hai mức (chi tiết trong [docs/showcase.md](docs/showcase.md), mục "Tấn công từ máy khác"):
+- **Qua SSH:** showcase nghe ở `127.0.0.1:47800` (`--control-port`, 0 để tắt). Người ở xa `ssh` vào máy demo rồi chạy `python realtime_env/main.py attack camera flip`, hoặc `attack` để có dấu nhắc. Cửa sổ bấm đúng phím của cảnh và ghi "Từ xa".
+- **Máy chuyển tiếp ở giữa:** chạy `python realtime_env/main.py relay` trên máy tấn công (cổng 47900), rồi `showcase --relay <IP>` trên máy demo. Gói của camera, cuộc gọi, firmware và công tơ đi qua máy đó; gõ `flip`, `replay`, `inject`, `drop` ở dấu nhắc `relay>`.
+
 Màn phụ lục đọc M1 và M2 từ `output/showcase/measurements.json`, file không có trong git: chép sang máy demo. Kịch bản theo phút, bảng số liệu có nguồn và câu trả lời cho câu hỏi khó nằm trong [docs/showcase.md](docs/showcase.md). Thiết kế đầy đủ: [docs/showcase_design.md](docs/showcase_design.md).
 
 ## Key, IV và AAD
