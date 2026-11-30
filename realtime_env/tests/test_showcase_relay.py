@@ -222,6 +222,16 @@ def test_relay_command_needs_no_advanced(monkeypatch, tmp_path):
     assert any(tmp_path.rglob("*relay*"))
 
 
+def test_a_mistyped_topic_is_refused_and_a_replay_with_no_history_says_it_waits():
+    lines = []
+    middle = relay.Relay(lines.append, clock=lambda: 0.0)
+    with pytest.raises(ValueError, match="nowhere"):
+        middle.request("flip", "nowhere")
+    middle.request("replay", "call")
+    middle.forward("call", [record(1)])
+    assert any("chưa có batch cũ" in line for line in lines)
+
+
 def test_a_relay_that_goes_away_mid_session_is_named_in_the_error(net):
     _, wire, _ = net
     wire.carry("call", [record(1)])

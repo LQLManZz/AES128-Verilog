@@ -30,6 +30,7 @@ from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 DEFAULT_PORT = 47900
 ATTACKS = ("flip", "replay", "inject", "drop")
+TOPICS = ("camera", "call", "firmware", "meter-up", "meter-down")  # What the scenes send through deliver/carry
 REPLAY_AGE_S = 2.0
 _HISTORY = 200        # Batches kept per topic, for replay
 _MAX_RECORD, _MAX_COUNT = 1 << 20, 1 << 16  # A length beyond these means the stream is broken
@@ -180,6 +181,8 @@ class Relay:
     def request(self, attack: str, topic: str = "*") -> str:
         if attack not in ATTACKS:
             raise ValueError(f"Không có tấn công '{attack}'. Dùng: {', '.join(ATTACKS)}")
+        if topic != "*" and topic not in TOPICS:  # A typo would wait forever for a batch that never comes
+            raise ValueError(f"Không có luồng '{topic}'. Dùng: {', '.join(TOPICS)}, hoặc bỏ trống")
         with self._lock:
             self._pending.append((attack, topic))
         return f"Chờ batch {topic if topic != '*' else 'kế tiếp'} để {attack}"
@@ -209,6 +212,7 @@ class Relay:
                 attack = None
                 with self._lock:  # Nothing seen yet on this topic: first in line for the next batch
                     self._pending.appendleft(("replay", asked_for))
+                self._say(f"[tấn công] replay trên {topic}: chưa có batch cũ để phát lại, chờ batch sau")
             else:
                 groups.append(list(old))
         elif attack == "inject":
