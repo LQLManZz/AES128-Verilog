@@ -308,6 +308,32 @@ Ghi chú: 1,16 triệu tin mỗi giây tính từ [C-20]: 100 tỷ chia 86 400 g
 | Cuộc gọi | kit `uart12m` | 50 khung/s | chờ đo (xử lý p95 + 80 ms) | chờ đo (dòng `STAT call`) | [kit] | chờ đo |
 | Công tơ (P2) | kit `uart12m` | không áp dụng | không áp dụng | chờ đo | [kit] | chờ đo |
 
+#### Dự kiến trước buổi tổng duyệt, từ log kit cũ
+
+Lấy từ 116 lần chạy trên kit ngày 03/11 và 06/11/2026 (`logs/`, lệnh `camera`, `image`, `raw`, `selftest`; chưa có lần nào chạy `showcase`). Đây là **dự kiến** để so khi tổng duyệt, không phải số đo của showcase; không nói trên sân khấu.
+
+**Mô hình link `uart12m` rút từ 12 037 khung camera:** thời gian link ≈ 1,09 ms + max(tx, rx) / 0,725 MB/s. Sai số p95 +8,8 ms. Lần chạy chậm nhất có trung vị 0,51 MB/s.
+
+- Emulator (`--sim emu`) lạc quan hơn kit: nó tính 1,04 MB/s mỗi chiều, nên số đo trên emu nhanh hơn kit khoảng 30 % với gói cỡ khung camera. Với ảnh lớn (khoảng 70 KB mỗi lần), kit chậm hơn emu 11 % ở trung vị, 39 % ở p95.
+- Phần cố định mỗi lần trao đổi trên kit là 1,0–1,5 ms (lệnh `raw` 4–6 gói), khớp giả định 1 ms của emulator.
+- Không có lỗi tag nào ngoài các lần cố ý lật bit (`--tamper-every`): 0 trên 12 037 khung.
+
+| Việc trong showcase | Byte trên link (tx / rx) | Emu | Kit dự kiến | Kit xấu nhất | Ngân sách |
+|---|---|---|---|---|---|
+| Cuộc gọi, 1 batch 4 khung | 874 / 766 B | 1,8 ms | 2,3 ms | 11,6 ms | 80 ms âm thanh |
+| Công tơ, 1 chỉ số hoặc 1 lệnh | dưới 100 B | 1,1 ms | 1,2 ms | 10 ms | 1 s |
+| Lưu trữ, niêm phong 1 đoạn 10 khung 640x480 | 70,6 / 64,3 KB | 69 ms | 99 ms | 148 ms | 10 s |
+| Lưu trữ, phát lại thẻ 6 đoạn | 450 / 393 KB | 433 ms | 621 ms | 892 ms | cửa sổ đứng chừng đó |
+| Firmware, cài 256 KB | 339 / 296 KB | 326 ms | 468 ms | 674 ms | cửa sổ đứng chừng đó |
+| Camera 640x480 (các lần chạy cũ) | | | 25–30 fps, trễ p95 19–45 ms | 0,51 MB/s | |
+
+- Không cảnh nào vượt ngân sách. Chỉ một cảnh dùng link tại một lúc (rời cảnh là dừng), nên các cảnh không tranh nhau.
+- Lần trao đổi lớn nhất của showcase (firmware, 339 KB) nhỏ hơn lần lớn nhất kit đã chạy ổn (904 KB, lệnh `image`).
+- Camera 1280x720 trên kit bỏ tới 465–561 khung và trễ p95 0,4–2,3 s: giữ 640x480 (mặc định của showcase).
+- Lúc tổng duyệt, so dòng `EVENT storage`, `STAT call` và `INFO preflight` với bảng này. Lệch hơn 50 % so với "Kit xấu nhất" thì xem lại cáp USB, cổng và máy demo trước buổi chính.
+
+**Lỗi khởi động đã gặp:** 6/116 lần chạy kit hỏng ngay ở `LOAD_KEY` đầu tiên: 3 lần kit không trả lời (sai cổng hoặc chưa nạp bitstream), 2 lần kit đang chạy bitstream AES-256, 1 lần mất cổng COM. Showcase trên kit giờ chạy 3 vector NIST AES-128 trước khi mở cửa sổ (`host/showcase/preflight.py`). Gặp lỗi nào ở trên, nó dừng và ghi cách sửa; lỗi giữa buổi trong cửa sổ cũng kèm cách sửa.
+
 Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn công; mỗi tấn công bị chặn 100 % và đếm đúng; log không có IV lặp; số trên màn tổng kết khớp log.
 
 ## 4. Câu hỏi khó và cách trả lời
