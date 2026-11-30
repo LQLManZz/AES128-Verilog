@@ -68,7 +68,8 @@ def summary_lines(counters: metrics.Counters, label: str = "kit") -> List[str]:
         f"Tấn công bị chặn: {counters.total_blocked}",
     ]
     lines += [f"  {KIND_NAMES.get(kind, kind)}: {blocked.get(kind, 0)}" for kind in attacker.KINDS]
-    lines += [f"  {kind}: {count}" for kind, count in sorted(blocked.items()) if kind not in attacker.KINDS]
+    lines += [f"  {KIND_NAMES.get(kind, kind)}: {count}" for kind, count in sorted(blocked.items())
+              if kind not in attacker.KINDS]  # Storage, call and relay kinds: only once one happened
     lines += [
         f"IV lặp: {counters.duplicate_ivs}",
         "0 byte plaintext ra đám mây trong chế độ E2EE [thiết kế]",  # True by construction, not counted

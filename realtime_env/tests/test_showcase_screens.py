@@ -131,3 +131,13 @@ def test_the_real_shaped_appendix_fits_without_the_marker():
     m2 = {"tool": "openssl", "aesni_on_MBps": 3500.4, "aesni_off_MBps": 812.6}
     lines = screens.appendix_lines({"m1": m1, "m2": m2})
     assert not any(row.startswith("…") for row in _layout_rows(lines))
+
+
+def test_summary_names_the_relay_storage_and_call_kinds_in_vietnamese():
+    counters = metrics.Counters()
+    for kind in ("net_dropped", "net_forged", "sd_deleted", "voice_flip"):
+        counters.block(kind)
+    lines = screens.summary_lines(counters)
+    assert "  Chặn gói trên mạng (máy giữa): 1" in lines and "  Gói giả từ mạng (máy giữa): 1" in lines
+    assert "  Xóa đoạn ghi: 1" in lines and "  Lật bit khung thoại: 1" in lines
+    assert not any(line.strip().startswith(("net_", "sd_", "voice_")) for line in lines)
