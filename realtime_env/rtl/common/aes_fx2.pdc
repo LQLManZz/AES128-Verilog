@@ -1,0 +1,39 @@
+# I/O constraints for aes256_fx2_top / aes128_fx2_top.
+# PolarFire SoC Discovery Kit. The CY7C68013A sits on the Raspberry Pi header J10: Bank 1, 3.3 V
+# (J45 closed 1-2, the default). Header pins from Table 7-1 of the kit user guide; J10 pins 3 and 5
+# (I2C) stay free. Check against the kit schematic before wiring: see realtime_env/INSTRUCTIONS.md.
+#
+# J10 pin -> FX2LP:  7 IFCLK | 29 31 33 35 37 32 36 38 PB0..PB7 (FD0..FD7) | 11 RDY1 (SLWR) | 13 RDY0 (SLRD)
+#                    15 PA2 (SLOE) | 16 PA6 (PKTEND) | 8 PA4 (FIFOADR0) | 10 PA5 (FIFOADR1)
+#                    18 CTL0 (FLAGA) | 22 CTL1 (FLAGB) | 12 PA7 (ready) | GND 6 9 14 20 25 30 34 39
+
+set_io -port_name clk         -pin_name R18  -fixed true -io_std LVCMOS18 -DIRECTION INPUT
+set_io -port_name rst_n       -pin_name T19  -fixed true -io_std LVCMOS18 -DIRECTION INPUT
+
+set_io -port_name fx2_ifclk     -pin_name E12  -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name {fx2_fd[0]}   -pin_name D17  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[1]}   -pin_name D18  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[2]}   -pin_name A15  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[3]}   -pin_name B19  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[4]}   -pin_name B17  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[5]}   -pin_name B20  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[6]}   -pin_name B15  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name {fx2_fd[7]}   -pin_name B14  -fixed true -io_std LVCMOS33 -DIRECTION INOUT
+set_io -port_name fx2_slwr_n    -pin_name G18  -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name fx2_slrd_n    -pin_name F21  -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name fx2_sloe_n    -pin_name F20  -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name fx2_pktend_n  -pin_name E21  -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name {fx2_fifoadr[0]} -pin_name A20 -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name {fx2_fifoadr[1]} -pin_name B21 -fixed true -io_std LVCMOS33 -DIRECTION OUTPUT
+set_io -port_name fx2_flaga     -pin_name F19  -fixed true -io_std LVCMOS33 -DIRECTION INPUT
+set_io -port_name fx2_flagb     -pin_name A19  -fixed true -io_std LVCMOS33 -DIRECTION INPUT
+# Floats while the 8051 is held in reset: the pull-down keeps the link and the engine in reset
+set_io -port_name fx2_ready     -pin_name E10  -fixed true -io_std LVCMOS33 -DIRECTION INPUT -RES_PULL Down
+
+set_io -port_name led_busy      -pin_name T18  -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+set_io -port_name led_done      -pin_name V17  -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+set_io -port_name {led_unused[0]} -pin_name U20  -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+set_io -port_name {led_unused[1]} -pin_name U21  -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+set_io -port_name {led_unused[2]} -pin_name AA18 -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+set_io -port_name {led_unused[3]} -pin_name V16  -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+set_io -port_name {led_unused[4]} -pin_name U15  -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT

@@ -153,3 +153,31 @@
   - Hồi quy 10 546 mẫu từ 92 lần chạy trên kit: `uart12m` = 3,31 ms + KB / 0,823 MB/s (R² 0,951).
   - Dự đoán FX2LP với engine hiện tại: ảnh 512×512 từ 354 ms xuống ~33 ms, camera 1280×720 q100 từ 3,1 lên 30 fps. Chưa nghiệm thu trên phần cứng.
   - Không sửa RTL hay link đang dùng.
+
+---
+
+## Update Entry: 2026-11-08 (đợt 2) — Bỏ `uart2m`, `spi40`; thêm `fx2` qua CY7C68013A
+- **Date:** 2026-11-08
+- **Changed Files:**
+  - `realtime_env/rtl/common/fx2_fifo_link.sv`, `aes_fx2_wrapper.sv`, `aes_fx2.pdc`, `aes_fx2.sdc`, `build_fx2.tcl` (Created)
+  - `realtime_env/rtl/aes256/aes256_fx2_top.sv`, `realtime_env/rtl/aes128/aes128_fx2_top.sv`, `realtime_env/rtl/aes256/tb_fx2_stream.sv` (Created)
+  - `realtime_env/rtl/common/byte_fifo.sv`, `aes_gcm_engine.sv` (cổng `almost_full` / `rx_almost_full` cho flow control)
+  - `realtime_env/rtl/aes256/tb_aes256_stream.sv`, `tb_aes256_uart_wrapper.sv`, `realtime_env/rtl/aes128/tb_aes128_uart_wrapper.sv` (chạy `aes_uart_cdc_wrapper` ở 12 Mbaud)
+  - `realtime_env/rtl/common/build_12m.tcl`, `export_bitstreams.tcl`, `run_tb.do`, `build_spi.tcl`, `aes_spi.sdc`
+  - `realtime_env/host/fx2_firmware.py`, `realtime_env/host/fx2_link.py`, `realtime_env/tests/test_fx2.py` (Created)
+  - `realtime_env/host/links.py`, `emulator.py`, `cli.py`, `menu.py`, `rtl_sim.py`, `protocol.py`, `uart_client.py`
+  - Deleted: `realtime_env/esp32_bridge/`, `host/esp_link.py`, `tests/test_esp_link.py`, `tests/test_pace.py`, `rtl/aes*/aes*_uart_wrapper.sv`, `rtl/common/build_2m.tcl`, `aes_uart.pdc`, `aes_uart.sdc`
+  - `realtime_env/README.md`, `INSTRUCTIONS.md`, `requirements.txt`, `docs/protocol.md`, `docs/integration_guide.md`, `docs/fx2lp_feasibility.md`
+- **Reason:** Người dùng muốn thay các đường truyền cũ bằng CY7C68013A theo đánh giá trong `fx2lp_feasibility.md`, và bỏ `uart2m`, `spi40`.
+- **Impact Summary:**
+  - `--link` còn `uart12m` (mặc định), `fx2`, `spi30`. Lệnh `wifi-test`, cờ `--paced`, `--esp-host` đã bỏ; thêm `--fx2-id`.
+  - `fx2`: slave FIFO 8-bit đồng bộ, FPGA cấp IFCLK 25 MHz = clk/2, một miền clock. Firmware 8051 dịch sẵn trong Python, nạp vào RAM qua `0xA0` mỗi lần mở; PA7 báo ready và giữ engine ở reset khi 8051 đang nạp.
+  - RTL `fx2` với mô hình CY7C68013A: AES-256 2 KB và 24 KB, AES-128 5 KB khớp model, không vi phạm giao thức; ảnh 64×64 mất 2,262 ms (5,43 MB/s payload), so với 3,89 ms của `spi30` và 13,52 ms của `uart12m`.
+  - Testbench UART tự kiểm tra nay chạy đường `uart12m` thật: AES-256 32/32, AES-128 17/17.
+  - Libero 2026.1, post-layout, ba corner, `build_fx2.tcl`: cả hai root `fx2` đạt timing, độ phủ constraint 100%.
+    - `aes256_fx2_top`: 33 415 4LUT, 8 734 DFF, 1 LSRAM; setup `clk` +8,454 ns, I/O ra +1,254 ns, I/O vào +16,131 ns, hold +0,021 ns.
+    - `aes128_fx2_top`: 26 515 4LUT, 7 190 DFF; setup +9,429 ns, I/O ra +1,262 ns, hold +0,061 ns.
+    - Trước khi build, project đã bỏ link tới bốn file đã xoá của `uart2m`.
+  - `export_bitstreams.tcl` đã ghi `aes256_fx2_top.job` (digest fabric `445033f5…`) và `aes128_fx2_top.job`. Timing sau export không đổi. Lần đầu export lỗi vì thư mục `bitstreams` mang thuộc tính read-only của Windows; đã gỡ bằng `attrib -R`.
+  - Chưa nối FX2LP thật. Hằng số `pyusb`, alternate setting mặc định của FX2LP lấy theo TRM, chưa thử trên chip.
+  - Các file không có trong git trong `esp32_bridge/` (`src/secrets.h`, `.pio/`, `sdkconfig.esp32_bridge`) vẫn còn trên đĩa; `.gitignore` giữ nguyên để `secrets.h` không bị commit.

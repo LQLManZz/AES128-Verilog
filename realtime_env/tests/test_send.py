@@ -164,7 +164,7 @@ def test_port_failure_is_an_os_error(monkeypatch):
 
     monkeypatch.setattr(pyserial, "Serial", refuse)
     with pytest.raises(OSError, match="COM99"):
-        links.open_client(KEY, "COM99", 2_000_000, 1.0)
+        links.open_client(KEY, "COM99", 12_000_000, 1.0)
 
 
 def test_progress_reports_every_chunk():
@@ -274,5 +274,5 @@ def test_12_mbaud_ignores_an_adapter_on_the_same_pc(monkeypatch):
     assert detect(monkeypatch, [ADAPTER, *KIT_PORTS], 12_000_000) == "COM12"
 
 
-def test_2_mbaud_stays_on_the_external_adapter(monkeypatch):
-    assert detect(monkeypatch, [*KIT_PORTS, ADAPTER], 2_000_000) == "COM3"
+def test_without_the_kit_an_ftdi_adapter_is_used(monkeypatch):
+    assert detect(monkeypatch, [ADAPTER], 12_000_000) == "COM3"

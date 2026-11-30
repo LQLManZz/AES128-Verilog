@@ -138,15 +138,14 @@ class AesGcmUartClient:
 
     @staticmethod
     def auto_detect_port(baudrate: int = DEFAULT_BAUD_RATE) -> str:
-        """Finds channel D of the kit above 2 Mbaud, else FTDI USB bridge or first available serial port."""
+        """Finds channel D of the kit, else an FTDI USB bridge, else the first serial port."""
         ports = list(serial.tools.list_ports.comports())
         if not ports:
             raise OSError("No serial/COM ports found! Please check FPGA USB connection.")
 
-        if baudrate > DEFAULT_BAUD_RATE:
-            for p in ports:
-                if (p.vid, p.pid) == KIT_USB_ID and (p.serial_number or "").endswith(KIT_UART_CHANNEL):
-                    return p.device
+        for p in ports:
+            if (p.vid, p.pid) == KIT_USB_ID and (p.serial_number or "").endswith(KIT_UART_CHANNEL):
+                return p.device
 
         for p in ports:
             desc = (p.description or "").lower()

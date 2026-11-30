@@ -27,7 +27,7 @@ def run(input_dir, tmp_path, *options):
 
 
 def model(input_dir, tmp_path, *options):
-    return run(input_dir, tmp_path, "--link", "spi40", "--sim", "model", *options)
+    return run(input_dir, tmp_path, "--link", "fx2", "--sim", "model", *options)
 
 
 def test_sample_image_uses_all_three_channels(tmp_path):
@@ -121,17 +121,18 @@ def test_rtl_answer_that_differs_from_the_model_fails(input_dir, tmp_path, capsy
                                  1e-3, 3, [0xA0])
 
     monkeypatch.setattr(rtl_sim, "run_stream", wrong)
-    assert run(input_dir, tmp_path, "--link", "spi40", "--sim", "rtl") == 1
+    assert run(input_dir, tmp_path, "--link", "fx2", "--sim", "rtl") == 1
     assert "differs from the software model" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("link,uart,baud,clock", [
-    ("uart2m", True, 2_000_000, 0.0), ("uart12m", True, 12_000_000, 120.0),
-])
-def test_uart_links_reach_the_rtl_with_their_clocks(link, uart, baud, clock):
-    channel = links.RtlChannel(links.LINKS[link], 8)
-    config = channel._config
-    assert (config.link == "uart", config.baud, config.uart_clk_mhz, config.window) == (uart, baud, clock, 8)
+def test_uart12m_reaches_the_rtl_with_its_clocks():
+    config = links.RtlChannel(links.LINKS["uart12m"], 8)._config
+    assert (config.link, config.baud, config.uart_clk_mhz, config.window) == ("uart", 12_000_000, 120.0, 8)
+
+
+def test_fx2_reaches_its_own_testbench():
+    channel = links.RtlChannel(links.LINKS["fx2"], 8)
+    assert channel._config.link == "fx2" and "FX2LP slave FIFO" in channel.label
 
 
 def test_spi30_plays_through_the_ft232h(input_dir, tmp_path, monkeypatch):

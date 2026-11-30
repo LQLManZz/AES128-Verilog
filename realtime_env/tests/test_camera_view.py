@@ -27,7 +27,7 @@ def third_panel(view):
 
 @pytest.fixture
 def view():
-    return View("spi40, AES-256", "Giả lập, không phải kit", SIZE, "Camera trực tiếp")
+    return View("fx2, AES-256", "Giả lập, không phải kit", SIZE, "Camera trực tiếp")
 
 
 @pytest.fixture

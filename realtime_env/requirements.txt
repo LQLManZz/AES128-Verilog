@@ -2,5 +2,7 @@ pillow>=10.1
 pycryptodome>=3.20
 pyserial>=3.5
 pyftdi>=0.55
+pyusb>=1.2
+libusb-package>=1.0
 opencv-python>=4.10
 pytest>=8.0

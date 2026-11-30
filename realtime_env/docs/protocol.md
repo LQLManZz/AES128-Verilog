@@ -1,18 +1,18 @@
-# AES-GCM Binary Communication Protocol Specification (UART and SPI)
+# AES-GCM Binary Communication Protocol Specification (UART, FX2LP and SPI)
 
 **Document Version:** 2.0  
 **Target Hardware:** PolarFire SoC Discovery Kit (MPFS095T-1FCSG325E)  
-**Interface:** one bitstream per link: UART on mikroBUS J6, or SPI on mikroBUS J5  
+**Interface:** one bitstream per link: UART through the USB-C port J4, CY7C68013A (FX2LP) slave FIFO on the Raspberry Pi header J10, or SPI on mikroBUS J5  
 
 ---
 
 ## 1. Physical Layer Configuration
 
-The packets below are the same on both links. See section 7 for the SPI framing. The UART bitstream uses the settings in this table on pins E14/E15. The 12 Mbaud bitstreams (`aes256_uart_12m_top`, `aes128_uart_12m_top`) use the same settings on W21/Y21, FT4232HL channel D through the USB-C port.
+The packets below are the same on every link. See section 7 for the SPI framing and section 8 for the FX2LP. The 12 Mbaud bitstreams (`aes256_uart_12m_top`, `aes128_uart_12m_top`) use the settings in this table on W21/Y21, FT4232HL channel D through the USB-C port.
 
 | Parameter | Setting | Description |
 |---|---|---|
-| **Baud Rate** | Configurable (Default: `2,000,000` bps) | RTL parameter `BAUD_RATE`; use a value that divides 50 MHz exactly, or 120 MHz in `aes_uart_12m_top` (default `12,000,000` bps) |
+| **Baud Rate** | `12,000,000` bps | RTL parameter `BAUD_RATE` of `aes_uart_12m_top`; any value that divides its 120 MHz UART clock |
 | **Data Bits** | `8` | 1 byte per frame |
 | **Parity** | `None` (N) | No parity bit |
 | **Stop Bits** | `1` | 1 stop bit |
@@ -181,19 +181,15 @@ The following MISO bytes are response packets from the TX FIFO, in every frame t
 
 Each message answers about 6 bytes more than it sends and replies trail the data by about one message, so a `DATA` frame carries at most 32 messages and `READ` frames collect the rest.
 
-## ESP32 Bridge Text Commands
+## 8. FX2LP Slave FIFO
 
-`esp32_bridge` takes one text command per line on TCP port 5001 before any packet flows.
+The CY7C68013A carries the packets unchanged: the host writes them to bulk endpoint EP2 OUT and reads the replies from EP6 IN, both 512 B and double-buffered, through interface 0, alternate setting 1 of the chip's built-in descriptors (VID:PID `04B4:8613`). There is no framing of its own.
 
-| Command | Reply | Meaning |
-|---|---|---|
-| `PING` | `PONG` | Liveness |
-| `INFO` | `OK mode=ap ...` | Wi-Fi and SPI state |
-| `SINK <bytes>` | `OK <ms>` after reading them | Upstream speed |
-| `SRC <bytes>` | The bytes, then `OK <ms>` | Downstream speed |
-| `ECHO` | `OK`, then every byte comes back | Both directions at once |
-| `SPILOAD <0\|1>` | `OK` | SPI clocks nonstop while 1, for measuring Wi-Fi under load. The FPGA need not be connected |
-| `BRIDGE` | `OK` | Packets flow to the FPGA. The host keeps at most 32 messages in flight |
-| `BRIDGE PACED` | `OK` | The host may stream: the bridge holds back what follows a 32nd `START` until every reply of that burst is in |
-
-In both bridge modes a bad SPI status reaches the host as packet `0xEF` with the status byte. In `BRIDGE PACED`, status `0x00` means the FPGA left a burst unanswered for 0.5 s.
+| Item | Setting |
+|---|---|
+| Firmware | `host/fx2_firmware.py`, loaded into RAM with vendor request `0xA0` each time the link opens |
+| FIFO interface | Synchronous, 8-bit, IFCLK 25 MHz driven by the FPGA (`fx2_fifo_link`) |
+| Flags | FLAGA = EP2 empty, FLAGB = EP6 full, active low |
+| IN packets | Committed at 512 B; the FPGA sends PKTEND for a shorter packet after 256 clocks without a reply byte. No zero-length packets |
+| Flow control | Both ways in hardware: the FX2LP NAKs the host when its buffers are full; the FPGA reads only while its RX FIFO has room and writes only while EP6 has room |
+| Ready | PA7 goes high once the firmware has set the FIFOs up. While it is low, the link and the engine stay in reset |

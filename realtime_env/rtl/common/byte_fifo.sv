@@ -9,7 +9,8 @@
 `timescale 1ns / 1ps
 
 module byte_fifo #(
-    parameter int DEPTH = 2048
+    parameter int DEPTH = 2048,
+    parameter int ALMOST_FULL_MARGIN = 4
 )(
     input  logic       clk,
     input  logic       rst_n,
@@ -17,6 +18,7 @@ module byte_fifo #(
     input  logic [7:0] wr_data,
     input  logic       wr_en,      // Ignored while full
     output logic       full,
+    output logic       almost_full, // At most ALMOST_FULL_MARGIN free places left
 
     output logic [7:0] rd_data,
     input  logic       rd_en,      // Only while empty is low
@@ -33,6 +35,7 @@ module byte_fifo #(
     logic                  do_write;
 
     assign full        = (count == DEPTH);
+    assign almost_full = (count >= DEPTH - ALMOST_FULL_MARGIN);
     assign empty       = !rd_valid;
     assign do_write    = wr_en && !full;
     assign rd_ptr_next = rd_ptr + rd_en;

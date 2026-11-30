@@ -97,12 +97,12 @@ def test_the_menu_comes_back_after_each_run_and_refuses_a_reused_iv(capsys):
 
 
 def test_advanced_unlocks_links_simulators_and_selftest(capsys):
-    ran = one_round("3", "1", "3", "", "", "", "", "2", "clip.avi", "3", "y", KEY, IV, "", "",
+    ran = one_round("3", "1", "3", "", "", "", "", "2", "clip.avi", "3", KEY, IV, "", "",
                     "5", "2", "1", "", advanced=True)
     assert "5 Self-test NIST" in capsys.readouterr().out
     assert ran[0] == ["camera", "--codec", "jpeg", "--source", "clip.avi", "--realtime", "--loop",
-                      "--tamper-every", "3", "--link", "spi40", "--sim", "emu", "--paced", "--key", KEY, "--iv", IV]
-    assert ran[1] == ["selftest", "--aes", "128", "--link", "spi40", "--sim", "model"]
+                      "--tamper-every", "3", "--link", "spi30", "--sim", "emu", "--key", KEY, "--iv", IV]
+    assert ran[1] == ["selftest", "--aes", "128", "--link", "spi30", "--sim", "model"]
 
 
 def test_advanced_offers_rtl_except_for_the_camera(capsys):
@@ -121,7 +121,7 @@ def test_no_arguments_opens_the_menu_and_runs_the_command(monkeypatch, tmp_path,
 
 
 @pytest.mark.parametrize("arguments, locked", [
-    (["camera", "--link", "spi40", "--key", KEY, "--iv", IV], "--link spi40"),
+    (["camera", "--link", "fx2", "--key", KEY, "--iv", IV], "--link fx2"),
     (["camera", "--sim", "emu", "--key", KEY, "--iv", IV], "--sim emu"),
     (["camera", "--codec", "jpeg", "--key", KEY, "--iv", IV], "--codec"),
     (["camera", "--no-window", "--key", KEY, "--iv", IV], "--no-window"),

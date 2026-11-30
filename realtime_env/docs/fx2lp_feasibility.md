@@ -2,6 +2,12 @@
 
 Ngày: 2026-11-08 · Kit: PolarFire SoC Discovery Kit (MPFS095T-1FCSG325E) · So với: `uart12m`, `spi40`, `spi30`
 
+> **Cập nhật cùng ngày:** đã tích hợp thành `--link fx2`, và `uart2m`, `spi40` đã bỏ. Bản cài đặt khác đề xuất dưới đây ở hai điểm:
+> - IFCLK là 25 MHz (clock 50 MHz chia đôi) thay vì 48 MHz từ PF_CCC, để giữ engine ở 50 MHz mà vẫn chỉ có một miền clock.
+> - J10 chân 12 là PA7 "ready" thay vì SLCS#, và FLAGC không dùng.
+>
+> Cách nối dây và cài đặt nằm ở mục 4 và 6 của [INSTRUCTIONS.md](../INSTRUCTIONS.md).
+
 ## Kết luận
 
 **Có thể thay được, và đáng làm.** FX2LP nối vào header Raspberry Pi (J10) ở chế độ slave FIFO 8-bit:

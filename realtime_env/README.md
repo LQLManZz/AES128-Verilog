@@ -1,6 +1,6 @@
 # realtime_env
 
-Môi trường chạy IP AES-GCM trên PolarFire SoC Discovery Kit: RTL tích hợp, host Python và firmware ESP32-S3 nằm chung một chỗ. Một script duy nhất, mặc định chạy UART 12 Mbaud. Ba đường truyền còn lại, các bộ giả lập và tuỳ chọn phụ mở bằng `--advanced`. Key, IV và AAD luôn do người dùng đưa vào. Mỗi lần chạy ghi một file log trong `logs/`.
+Môi trường chạy IP AES-GCM trên PolarFire SoC Discovery Kit: RTL tích hợp, host Python và firmware FX2LP nằm chung một chỗ. Một script duy nhất, mặc định chạy UART 12 Mbaud. Hai đường truyền còn lại (USB 2.0 qua CY7C68013A, SPI qua FT232H), các bộ giả lập và tuỳ chọn phụ mở bằng `--advanced`. Key, IV và AAD luôn do người dùng đưa vào. Mỗi lần chạy ghi một file log trong `logs/`.
 
 Hướng dẫn build, nối dây và bring-up nằm trong [INSTRUCTIONS.md](INSTRUCTIONS.md). Định dạng lệnh nằm trong [docs/protocol.md](docs/protocol.md).
 
@@ -9,9 +9,8 @@ Hướng dẫn build, nối dây và bring-up nằm trong [INSTRUCTIONS.md](INST
 ```
 realtime_env/
 ├── main.py          Điểm vào duy nhất
-├── host/            Python: giao thức, đường truyền, ảnh, camera, menu
+├── host/            Python: giao thức, đường truyền, firmware FX2LP, ảnh, camera, menu
 ├── rtl/             common/ (engine, link, constraint, script build), aes128/, aes256/, legacy/
-├── esp32_bridge/    Firmware cầu nối Wi-Fi sang SPI
 ├── docs/            Giao thức, kiến trúc
 ├── tests/           pytest
 ├── input/           Ảnh đầu vào, gitignore
@@ -61,13 +60,13 @@ python realtime_env/main.py raw --key <hex> --iv <hex> --aad <hex> --data <hex>
 python realtime_env/main.py camera -p COM12 --key <hex> --iv <hex> --quality 70
 ```
 
-`--advanced` mở mọi đường truyền, bộ giả lập, tuỳ chọn và các lệnh `selftest`, `wifi-test`, `sample`. Cờ đứng ở đâu trên dòng lệnh cũng được. Không có cờ thì chương trình báo `[!] --link spi40 cần --advanced` và dừng:
+`--advanced` mở mọi đường truyền, bộ giả lập, tuỳ chọn và các lệnh `selftest`, `sample`. Cờ đứng ở đâu trên dòng lệnh cũng được. Không có cờ thì chương trình báo `[!] --link fx2 cần --advanced` và dừng:
 
 ```bash
 python realtime_env/main.py --advanced
-python realtime_env/main.py --advanced raw --link spi40 --key <hex> --iv <hex> --file frame.jpg
-python realtime_env/main.py --advanced image photo.png --link spi40 --key <hex> --iv <hex> --size 64x64
-python realtime_env/main.py --advanced camera --link spi40 --sim emu --codec jpeg --key <hex> --iv <hex>
+python realtime_env/main.py --advanced raw --link fx2 --key <hex> --iv <hex> --file frame.jpg
+python realtime_env/main.py --advanced image photo.png --link fx2 --key <hex> --iv <hex> --size 64x64
+python realtime_env/main.py --advanced camera --link fx2 --sim emu --codec jpeg --key <hex> --iv <hex>
 python realtime_env/main.py --advanced selftest --aes 256 -p COM12
 ```
 
@@ -75,10 +74,11 @@ python realtime_env/main.py --advanced selftest --aes 256 -p COM12
 
 | `--link` | Tốc độ RTL mô phỏng | Phần cứng |
 |---|---|---|
-| `uart2m` | 0,17 MB/s | Adapter USB-UART ở J6 |
-| `uart12m` | 0,91 MB/s | USB-C J4 |
+| `uart12m` | 0,91 MB/s | USB-C J4, đã chạy trên kit |
+| `fx2` | 5,43 MB/s | Board CY7C68013A ở J10, USB 2.0, chưa nối board |
 | `spi30` | 3,16 MB/s | FT232H ở J5 |
-| `spi40` | 4,22 MB/s | ESP32-S3 ở J5, PC nối qua Wi-Fi |
+
+`uart2m` và `spi40` (ESP32-S3 qua Wi-Fi) đã bỏ từ 08/11/2026. `fx2` cần WinUSB trên FX2LP và `pyusb`; firmware được nạp vào RAM mỗi lần mở link. Xem mục 4 và 6 của [INSTRUCTIONS.md](INSTRUCTIONS.md).
 
 Không cần phần cứng thì thêm một trong ba giá trị `--sim`:
 
@@ -88,7 +88,7 @@ Không cần phần cứng thì thêm một trong ba giá trị `--sim`:
 | `rtl` | QuestaSim đúng tốc độ của link đó |
 | `emu` | Software model trả lời theo lịch đo được của link đó, dùng để chạy camera khi chưa có kit. Xem mục 1 của [INSTRUCTIONS.md](INSTRUCTIONS.md) |
 
-Tốc độ trên là đoạn tới FPGA với host lý tưởng. Với `spi40`, đoạn Wi-Fi chậm hơn nhiều: xem mục 10 của [INSTRUCTIONS.md](INSTRUCTIONS.md). `--paced` để ESP32 tự điều phối burst, giảm thời gian chờ Wi-Fi, nhưng chưa kiểm chứng trên kit: xem mục 6.
+Tốc độ trên là đoạn tới FPGA với host lý tưởng. Với `fx2`, giới hạn là `aes_gcm_engine`, không phải USB: xem mục 10 của [INSTRUCTIONS.md](INSTRUCTIONS.md).
 
 ### Chế độ xử lý
 

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
-from . import codec, console, esp_link, framing, gcm_model, image_io, links, menu, packet_file, run_log, selftest, tagcheck
+from . import codec, console, framing, gcm_model, image_io, links, menu, packet_file, run_log, selftest, tagcheck
 from .packet_file import Packet
 from .protocol import (
     BURST_MESSAGES, CMD_LOAD_AAD, CMD_LOAD_IV, CMD_LOAD_KEY, CMD_LOAD_PLAINTEXT, CMD_LOAD_TAG_REF,
@@ -27,7 +27,7 @@ NO_MONO = "--no-mono"  # Menu only: asks key, IV and AAD every round and refuses
 DEFAULT_LINK = "uart12m"
 DEFAULT_QUALITY = 70
 LOG_DIR_ENV = "REALTIME_ENV_LOG_DIR"  # Tests point this at a temporary folder
-LOCKED_COMMANDS = ("selftest", "wifi-test", "sample")
+LOCKED_COMMANDS = ("selftest", "sample")
 # Everything the plain menu can ask for. Any other option needs --advanced
 OPEN_OPTIONS = {"--link", "--sim", "--key", "--iv", "--aad", "-p", "--port", "--size", "--quality",
                 "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag", "--control-port",
@@ -91,7 +91,7 @@ def short_path(path: Path) -> str:
 
 
 def link_options(args: argparse.Namespace) -> links.Options:
-    return links.Options(args.window, args.port, args.timeout, args.esp_host, args.ftdi_url, args.paced)
+    return links.Options(args.window, args.port, args.timeout, args.ftdi_url, args.fx2_id)
 
 
 def answer_stream(packets: List[Packet], name: str, channel, report: console.Report) -> List[Packet]:
@@ -533,15 +533,6 @@ def selftest_mode(args: argparse.Namespace) -> int:
         channel.close()
 
 
-def wifi_test_mode(args: argparse.Namespace) -> int:
-    result = esp_link.wifi_test(args.esp_host, args.mb, args.rounds, spi_load=args.spi_load)
-    lines = esp_link.describe(result)
-    print("\n".join(lines))
-    if args.out:
-        args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return 0
-
-
 def add_link_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--link", choices=list(links.LINKS), default=DEFAULT_LINK,
                         help=f"Link to the IP (default: {DEFAULT_LINK}; others need {ADVANCED})")
@@ -550,12 +541,11 @@ def add_link_options(parser: argparse.ArgumentParser) -> None:
                              f"of the link (rtl and emu need {ADVANCED})")
     parser.add_argument("--window", type=int, default=BURST_MESSAGES,
                         help=f"Messages sent before reading their replies, 1 = stop-and-wait (default: {BURST_MESSAGES})")
-    parser.add_argument("--paced", action="store_true",
-                        help="spi40 only: the ESP32 paces the bursts, so the PC waits for Wi-Fi once per frame. Not yet proven on the kit")
-    parser.add_argument("-p", "--port", help="Serial port for uart2m and uart12m (default: auto-detect)")
+    parser.add_argument("-p", "--port", help="Serial port for uart12m (default: auto-detect)")
     parser.add_argument("-t", "--timeout", type=float, default=3.0, help="Reply timeout in seconds (default: 3.0)")
-    parser.add_argument("--esp-host", default="192.168.4.1", help="ESP32 bridge address for spi40 (default: 192.168.4.1)")
     parser.add_argument("--ftdi-url", default="ftdi://ftdi:232h/1", help="pyftdi URL for spi30 (default: ftdi://ftdi:232h/1)")
+    parser.add_argument("--fx2-id", default="04b4:8613",
+                        help="VID:PID of the FX2LP for fx2 (default: 04b4:8613, the chip without firmware)")
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
@@ -648,12 +638,6 @@ def build_parser() -> argparse.ArgumentParser:
     sample_cmd.add_argument("-o", "--output", type=Path, default=APP_ROOT / "input" / "color_test.png")
     sample_cmd.add_argument("--size", type=parse_size, default=(256, 256), help="Image size WIDTHxHEIGHT (default: 256x256)")
 
-    wifi_cmd = commands.add_parser("wifi-test", help="Measure the Wi-Fi hop to the ESP32 bridge")
-    wifi_cmd.add_argument("--esp-host", default="192.168.4.1", help="ESP32 address (default: 192.168.4.1)")
-    wifi_cmd.add_argument("--mb", type=int, default=4, help="Megabytes per run (default: 4)")
-    wifi_cmd.add_argument("--rounds", type=int, default=3, help="Runs, keeping the best (default: 3)")
-    wifi_cmd.add_argument("--spi-load", action="store_true", help="Keep SPI running at 40 MHz during the test. The FPGA need not be connected")
-    wifi_cmd.add_argument("--out", type=Path, help="Also write the result to this file")
     return parser
 
 
@@ -688,7 +672,12 @@ def start_log(args: argparse.Namespace, argv: List[str]) -> None:
     columns = run_log.FRAME_COLUMNS if args.command in ("camera", "showcase") else None
     log = run_log.start(log_dir(), args.command, getattr(args, "link", DEFAULT_LINK), columns)
     preset = links.LINKS[args.link]
-    speed = f"{preset.baud} baud" if preset.baud else f"SCLK {preset.sclk_mhz} MHz"
+    if preset.baud:
+        speed = f"{preset.baud} baud"
+    elif preset.sclk_mhz:
+        speed = f"SCLK {preset.sclk_mhz} MHz"
+    else:
+        speed = f"USB 2.0, {args.fx2_id}"
     run_log.info("start", "main.py " + " ".join(argv))
     run_log.info("link", f"{args.link}: {preset.label}, {speed}, chạy trên {args.sim or 'phần cứng'}")
     run_log.info("args", describe_run(args))
@@ -711,8 +700,6 @@ def dispatch(args: argparse.Namespace) -> int:
         return attack_mode(args)
     if args.command == "relay":
         return relay_mode(args)
-    if args.command == "wifi-test":
-        return wifi_test_mode(args)
     image_io.make_sample(args.output, args.size)
     print(f"[+] {args.output}")
     return 0

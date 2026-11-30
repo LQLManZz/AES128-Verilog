@@ -15,11 +15,12 @@ _ENCRYPT_RESPONSES = (RESP_CIPHERTEXT, RESP_AUTH_TAG)
 _DECRYPT_RESPONSES = (RESP_CIPHERTEXT, RESP_AUTH_TAG, RESP_VERIFY_RESULT)
 _REJECTED_RESPONSES = (RESP_AUTH_TAG, RESP_VERIFY_RESULT)  # The IP withheld the plaintext
 _RX_BUFFER_BYTES = 1 << 16  # Must hold a whole window of replies while the host is still writing
-PACED_WINDOW = 1024         # About 280 KB of replies, well inside the 1 MB socket buffer of esp_link
 # The FT4232HL holds 2 KB per channel and has no flow control towards the FPGA: whatever the USB driver
 # has not fetched beyond that is lost (CE_OVERRUN). Measured on the kit: a 32-message burst lost 1-2 KB
 # in 16 of 40 runs of a 512x512 image, this budget in none of 60, at the same speed
 UART_RX_BUDGET = 1900
+# The FX2LP and the FPGA both stop the sender when full, and fx2_link fetches EP6 on its own thread
+FX2_RX_BUDGET = 1 << 30
 _START_REPLY_BYTES = 2 + MAX_DATA_BYTES + 2 + 16 + 2 + 1  # CIPHERTEXT, AUTH_TAG and VERIFY_RESULT at most
 MAX_REPORTED_DIFFERENCES = 5
 
@@ -28,16 +29,15 @@ MAX_REPORTED_DIFFERENCES = 5
 class Preset:
     """One --link choice."""
     label: str
-    transport: str  # "uart", "esp" or "ft232h"
+    transport: str  # "uart", "fx2" or "ft232h"
     baud: int = 0
     uart_clk_mhz: float = 0.0  # Non-zero: UART on its own clock, as in aes_uart_12m_top
     sclk_mhz: float = 0.0
 
 
 LINKS = {
-    "uart2m": Preset("UART 2 Mbaud", "uart", baud=2_000_000),
     "uart12m": Preset("UART 12 Mbaud", "uart", baud=12_000_000, uart_clk_mhz=120.0),
-    "spi40": Preset("SPI 40 MHz qua ESP32-S3", "esp", sclk_mhz=40.0),
+    "fx2": Preset("USB 2.0 qua FX2LP (CY7C68013A)", "fx2"),
     "spi30": Preset("SPI 30 MHz qua FT232H", "ft232h", sclk_mhz=30.0),
 }
 
@@ -48,9 +48,8 @@ class Options:
     window: int = BURST_MESSAGES
     port: Optional[str] = None
     timeout: float = 3.0
-    esp_host: str = "192.168.4.1"
     ftdi_url: str = "ftdi://ftdi:232h/1"
-    paced: bool = False
+    fx2_id: str = "04b4:8613"
 
 
 @dataclass
@@ -118,7 +117,7 @@ def transfer(client, packets: List[Packet], on_chunk: Optional[Callable[[int], N
 
     The RX FIFO of aes_gcm_engine holds what arrives while a message is running, so the
     host has no need to wait for each ACK. A window of 1 is stop-and-wait, for debugging.
-    Any client with send_stream() and receive_packet() works: a serial port or the ESP32 bridge.
+    Any client with send_stream() and receive_packet() works: a serial port, the FX2LP or the emulator.
     """
     responses = []
     chunk = 0
@@ -203,7 +202,7 @@ class RtlChannel:
     def __init__(self, preset: Preset, window: int):
         from . import rtl_sim  # It imports this module
         self._rtl_sim = rtl_sim
-        link = "uart" if preset.transport == "uart" else "spi"
+        link = {"uart": "uart", "fx2": "fx2"}.get(preset.transport, "spi")
         self._config = rtl_sim.SimConfig(link, preset.sclk_mhz or rtl_sim.SimConfig.sclk_mhz,
                                          preset.baud or rtl_sim.SimConfig.baud, window, preset.uart_clk_mhz)
         self.label = f"RTL QuestaSim, không phải board | {self._config.describe()}, burst {window} message"
@@ -252,8 +251,7 @@ class EmulatedChannel:
     is_model = True  # The bytes are the model's, so comparing against it proves nothing
 
     def __init__(self, preset: Preset, client, window: int):
-        burst = "ESP32 điều phối burst" if window == PACED_WINDOW else f"burst {window} message"
-        self.label = f"giả lập theo số đo, không phải phần cứng | {preset.label}, {burst}"
+        self.label = f"giả lập theo số đo, không phải phần cứng | {preset.label}, burst {window} message"
         self._client = client
         self._window = window
 
@@ -276,9 +274,7 @@ class EmulatedChannel:
 def open_channel(link: str, sim: Optional[str], options: Options, key: bytes):
     """Opens what --link and --sim name. `key` only tells the UART client its key size."""
     preset = LINKS[link]
-    if options.paced and (preset.transport != "esp" or sim in ("model", "rtl")):
-        raise ValueError("--paced runs in esp32_bridge: use --link spi40, on hardware or with --sim emu")
-    window = PACED_WINDOW if options.paced else options.window
+    window = options.window
     if sim == "model":
         return ModelChannel()
     if sim == "rtl":
@@ -287,17 +283,17 @@ def open_channel(link: str, sim: Optional[str], options: Options, key: bytes):
         from . import emulator  # It imports this module
         return EmulatedChannel(preset, emulator.open_remote(link), window)
 
-    def play(client, packets, on_chunk):
-        return transfer(client, packets, on_chunk, window)
-
     if preset.transport == "uart":
         client = open_client(key, options.port, preset.baud, options.timeout)
         return HardwareChannel(f"{preset.label}, {client.port}", client,
                                lambda client, packets, on_chunk: stream(client, packets, on_chunk, window))
-    if preset.transport == "esp":
-        from . import esp_link
-        client = esp_link.EspBridge(options.esp_host, timeout=options.timeout, paced=options.paced)
-        return HardwareChannel(f"{preset.label}, {options.esp_host}", client, play)
+    if preset.transport == "fx2":
+        from . import fx2_link
+        client = fx2_link.open_link(options.fx2_id, options.timeout)
+        run_log.event("port", f"FX2LP {options.fx2_id}, firmware slave FIFO đã nạp, timeout {options.timeout} s")
+        return HardwareChannel(f"{preset.label}, {options.fx2_id}", client,
+                               lambda client, packets, on_chunk: stream(client, packets, on_chunk, window,
+                                                                        FX2_RX_BUDGET))
 
     from . import spi_link
     client = spi_link.Ft232hLink(options.ftdi_url, int(preset.sclk_mhz * 1e6))

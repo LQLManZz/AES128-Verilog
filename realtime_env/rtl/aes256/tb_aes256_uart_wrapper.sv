@@ -1,7 +1,8 @@
 //=============================================================================
 // Testbench: tb_aes256_uart_wrapper.sv
 // Directory: realtime_env/rtl/aes256/
-// Description: Self-checking testbench for aes256_uart_wrapper.
+// Description: Self-checking testbench for the uart12m path: aes_uart_cdc_wrapper
+//              (AES-256) at 12 Mbaud with its 120 MHz UART clock.
 //              Simulates bit-accurate UART communication across physical pins,
 //              decodes responses, and validates against the AES-256 test cases TC14 & TC15
 //              of gcm-spec.pdf Appendix B.
@@ -15,10 +16,13 @@ module tb_aes256_uart_wrapper;
 
     localparam time CLK_PERIOD  = 20ns;
     localparam int  CLK_FREQ_HZ = 50_000_000;
-    localparam int  BAUD_RATE   = 10_000_000; // Accelerated for fast simulation
+    localparam int  BAUD_RATE   = 12_000_000; // uart12m
+    localparam int  UART_CLK_HZ = 120_000_000;
+    localparam realtime UART_CLK_HALF = 0.5s / real'(UART_CLK_HZ);
     localparam time BIT_PERIOD  = 1s / BAUD_RATE;
 
     logic clk;
+    logic clk_uart = 1'b0;
     logic rst_n;
     logic uart_rx;
     logic uart_tx;
@@ -29,11 +33,14 @@ module tb_aes256_uart_wrapper;
     int test_count  = 0;
     int error_count = 0;
 
-    aes256_uart_wrapper #(
+    aes_uart_cdc_wrapper #(
+        .KEY_BITS   (256),
         .CLK_FREQ_HZ(CLK_FREQ_HZ),
+        .UART_CLK_HZ(UART_CLK_HZ),
         .BAUD_RATE  (BAUD_RATE)
     ) dut (
         .clk        (clk),
+        .clk_uart   (clk_uart),
         .rst_n      (rst_n),
         .uart_rx    (uart_rx),
         .uart_tx    (uart_tx),
@@ -41,6 +48,8 @@ module tb_aes256_uart_wrapper;
         .led_done   (led_done),
         .led_unused (led_unused)
     );
+
+    always #(UART_CLK_HALF) clk_uart = ~clk_uart;
 
     initial begin
         clk = 1'b0;
@@ -445,7 +454,7 @@ module tb_aes256_uart_wrapper;
         // Summary
         #(CLK_PERIOD * 100);
         $display("\n==========================================================");
-        $display(" VERIFICATION SUMMARY: aes256_uart_wrapper");
+        $display(" VERIFICATION SUMMARY: aes_uart_cdc_wrapper, AES-256, 12 Mbaud");
         $display("   Total Checks : %0d", test_count);
         $display("   Passed       : %0d", test_count - error_count);
         $display("   Failed       : %0d", error_count);

@@ -29,7 +29,7 @@ def video(tmp_path):
 
 
 def run(video, *options):
-    return main(["--advanced", "camera", "--link", "spi40", "--sim", "model", "--key", KEY.hex(), "--iv", IV.hex(),
+    return main(["--advanced", "camera", "--link", "fx2", "--sim", "model", "--key", KEY.hex(), "--iv", IV.hex(),
                  "--aad", AAD.hex(), "--source", str(video), "--size", "64x48", "--no-window", *options])
 
 
@@ -128,14 +128,14 @@ def test_failed_frame_publishes_no_plaintext(video):
 
 
 def test_emu_runs_the_camera_on_the_link_schedule(video, capsys):
-    assert main(["--advanced", "camera", "--link", "uart2m", "--sim", "emu", "--key", KEY.hex(), "--iv", IV.hex(),
+    assert main(["--advanced", "camera", "--link", "uart12m", "--sim", "emu", "--key", KEY.hex(), "--iv", IV.hex(),
                  "--source", str(video), "--size", "64x48", "--no-window"]) == 0
     text = capsys.readouterr().out
     assert "giả lập theo số đo, không phải phần cứng" in text and "6 khung, 0 khung lỗi tag" in text
 
 
 def test_realtime_needs_a_video(capsys):
-    assert main(["--advanced", "camera", "--link", "spi40", "--sim", "emu", "--key", KEY.hex(), "--iv", IV.hex(), "--realtime"]) == 1
+    assert main(["--advanced", "camera", "--link", "fx2", "--sim", "emu", "--key", KEY.hex(), "--iv", IV.hex(), "--realtime"]) == 1
     assert "--source" in capsys.readouterr().out
 
 
@@ -226,7 +226,7 @@ def test_fps_limit_never_raises_the_rate_of_the_camera():
 
 @pytest.mark.parametrize("extra, message", ((["--fps", "-1"], "--fps"), (["--fps", "10", "--source", "clip.avi"], "--realtime")))
 def test_fps_limit_needs_a_live_source(extra, message, capsys):
-    arguments = ["camera", "--link", "spi40", "--sim", "model", "--key", "00" * 32, "--iv", "00" * 12, *extra]
+    arguments = ["camera", "--link", "fx2", "--sim", "model", "--key", "00" * 32, "--iv", "00" * 12, *extra]
     assert main(["--advanced", *arguments]) == 1
     assert message in capsys.readouterr().out
 

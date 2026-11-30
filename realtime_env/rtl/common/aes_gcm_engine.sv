@@ -29,6 +29,7 @@ module aes_gcm_engine #(
     input  logic [7:0] rx_data,
     input  logic       rx_valid,
     output logic       rx_overflow,
+    output logic       rx_almost_full, // For links with flow control: stop sending while high
 
     // Bytes to the link layer
     output logic [7:0] tx_data,
@@ -232,6 +233,7 @@ module aes_gcm_engine #(
         .wr_data(rx_data),
         .wr_en  (rx_valid),
         .full   (fifo_full),
+        .almost_full(rx_almost_full),
         .rd_data(fifo_byte),
         .rd_en  (parser_rx_valid),
         .empty  (fifo_empty)

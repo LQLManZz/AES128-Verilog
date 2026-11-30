@@ -1,5 +1,5 @@
 # Timing constraints for aes256_spi_wrapper / aes128_spi_wrapper.
-# clk: 50 MHz oscillator on R18. spi_sclk: 40 MHz from an ESP32-S3 (80 MHz / 2).
+# clk: 50 MHz oscillator on R18. spi_sclk: constrained at 40 MHz, above the 30 MHz of the FT232H (spi30).
 # The I/O delays below are assumptions about the master and the wiring, not measurements.
 
 create_clock -name {clk}      -period 20.000 [get_ports {clk}]

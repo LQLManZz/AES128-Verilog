@@ -183,12 +183,12 @@ def test_tampered_raw_file_is_not_written(tmp_path):
 
 def test_every_link_has_a_preset():
     assert {name: (preset.baud, preset.sclk_mhz) for name, preset in links.LINKS.items()} == {
-        "uart2m": (2_000_000, 0.0), "uart12m": (12_000_000, 0.0), "spi40": (0, 40.0), "spi30": (0, 30.0),
+        "uart12m": (12_000_000, 0.0), "fx2": (0, 0.0), "spi30": (0, 30.0),
     }
 
 
 def test_rtl_is_refused_for_the_camera(capsys):
-    assert main(["--advanced", "camera", "--link", "spi40", "--sim", "rtl", "--key", KEY, "--iv", IV]) == 1
+    assert main(["--advanced", "camera", "--link", "fx2", "--sim", "rtl", "--key", KEY, "--iv", IV]) == 1
     assert "real time" in capsys.readouterr().out
 
 

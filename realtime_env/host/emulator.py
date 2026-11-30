@@ -1,12 +1,11 @@
 """Stands in for a board: the software model answers, on the schedule of the measured link.
 
-The numbers come from wifi-test and the RTL runs in INSTRUCTIONS.md. The IP is not a stage here:
-it stayed ahead of the link up to 80 MHz SCLK in simulation, far above every link in LINKS.
-Not modelled: Wi-Fi interference, lost connections, and the ESP32 copying real packets between them.
+The numbers come from the RTL runs in INSTRUCTIONS.md. On uart12m and spi30 the IP stays ahead of
+the link (up to 80 MHz SCLK in simulation), so only the wire counts. On fx2 the engine itself is the
+narrow part and handles one direction at a time, so both directions share one rate.
 """
 
 import multiprocessing
-import random
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -22,56 +21,31 @@ _SPIN_S = 1e-3      # time.sleep overshoots on Windows, so the last millisecond 
 _LATE_S = 1e-3      # A burst this far behind its schedule counts as late
 _REPLY_WAIT_S = 5.0
 
-# wifi-test --spi-load with esp32_bridge, firmware window 32 KB, SPI clocking nonstop: the worst case
-WIFI_UP = 4340 * _KB
-WIFI_DOWN = 3636 * _KB
-WIFI_TOTAL = 3992 * _KB
-WIFI_RTT_MIN_S = 1.5e-3     # Assumed: wifi-test reports only the mean and the maximum
-WIFI_RTT_MEAN_S = 3.6e-3
-WIFI_RTT_MAX_S = 17.2e-3
-
-USB_RTT_S = 1e-3            # Assumed, never measured: the USB adapters of uart2m, uart12m and spi30
+USB_RTT_S = 1e-3            # Assumed, never measured: the USB hop of every link
 
 # Wire bytes that carry packets, fitted to the 64x64 image times of the RTL table
-_EFFICIENCY = {"uart2m": 0.983, "uart12m": 0.868, "spi40": 0.968, "spi30": 0.965}
-
-
-class Wifi:
-    """The radio is shared: while both directions are busy, they split WIFI_TOTAL."""
-
-    def __init__(self, seed: int):
-        self._random = random.Random(seed)
-        self._free = {"up": 0.0, "down": 0.0}
-        self._rates = {"up": WIFI_UP, "down": WIFI_DOWN}
-
-    def carry(self, ready: float, size: int, direction: str) -> float:
-        """Returns when `size` bytes handed over at `ready` have crossed."""
-        other = "down" if direction == "up" else "up"
-        rate = WIFI_TOTAL / 2 if self._free[other] > ready else self._rates[direction]
-        self._free[direction] = max(ready, self._free[direction]) + size / rate
-        return self._free[direction]
-
-    def round_trip(self) -> float:
-        spread = self._random.expovariate(1 / (WIFI_RTT_MEAN_S - WIFI_RTT_MIN_S))
-        return min(WIFI_RTT_MIN_S + spread, WIFI_RTT_MAX_S)
+_EFFICIENCY = {"uart12m": 0.868, "spi30": 0.965}
+# fx2: bytes in plus bytes out per second through aes_gcm_engine behind fx2_fifo_link,
+# tb_fx2_stream with USB at 40 MB/s: 26 796 B in 2.262 ms for the 64x64 image
+FX2_SHARED_RATE = 11.85e6
 
 
 @dataclass(frozen=True)
 class Profile:
     """One link as the emulator sees it."""
-    rate: float                 # Packet bytes per second on the wire, each way
-    wifi: bool = False
+    rate: float                 # Packet bytes per second: each way, or both together when shared
     round_trip_s: float = 0.0   # Fixed latency of the host hop, once per burst
+    shared: bool = False        # One direction at a time (fx2)
 
 
 def profile_of(link: str, host_hop: bool = True) -> Profile:
     """`host_hop=False` keeps only the part the RTL covers, for checking against the RTL table."""
     preset: Preset = LINKS[link]
+    trip = USB_RTT_S if host_hop else 0.0
+    if preset.transport == "fx2":
+        return Profile(FX2_SHARED_RATE, trip, shared=True)
     wire = preset.baud / 10 if preset.baud else preset.sclk_mhz * 1e6 / 8
-    rate = wire * _EFFICIENCY[link]
-    if not host_hop:
-        return Profile(rate)
-    return Profile(rate, wifi=True) if preset.transport == "esp" else Profile(rate, round_trip_s=USB_RTT_S)
+    return Profile(wire * _EFFICIENCY[link], trip)
 
 
 class RealClock:
@@ -100,13 +74,12 @@ class VirtualClock:
 
 
 class EmulatedClient:
-    """Has the methods of the UART client and of EspBridge, so links.transfer() drives it unchanged."""
+    """Has the methods of the hardware clients, so links.transfer() drives it unchanged."""
 
-    def __init__(self, profile: Profile, seed: int = 1, clock=None):
+    def __init__(self, profile: Profile, clock=None):
         self._profile = profile
         self._clock = clock or RealClock()
         self._engine = gcm_model.Engine()
-        self._wifi = Wifi(seed) if profile.wifi else None
         self._replies: Deque[Tuple[float, Packet]] = deque()
         self._up_free = 0.0
         self._down_free = 0.0
@@ -116,21 +89,20 @@ class EmulatedClient:
     def pending(self) -> int:
         return len(self._replies)
 
-    def _deliver(self, ready: float, size: int, direction: str) -> float:
-        """Moves `size` bytes across the Wi-Fi hop when there is one."""
-        return self._wifi.carry(ready, size, direction) if self._wifi else ready
-
     def send_stream(self, data: bytes) -> None:
         now = self._clock.now()
-        trip = self._wifi.round_trip() if self._wifi else self._profile.round_trip_s
+        trip = self._profile.round_trip_s
+        rate = self._profile.rate
         for cmd, payload in parse_packets(data):
-            size = 2 + len(payload)
-            at_bridge = self._deliver(now + trip / 2, size, "up")
-            self._up_free = max(at_bridge, self._up_free) + size / self._profile.rate
+            self._up_free = max(now + trip / 2, self._up_free) + (2 + len(payload)) / rate
             for response in self._engine.answer(cmd, payload):
-                self._down_free = max(self._up_free, self._down_free) + (2 + len(response[1])) / self._profile.rate
-                due = self._deliver(self._down_free, 2 + len(response[1]), "down") + trip / 2
-                self._replies.append((due, response))
+                size = 2 + len(response[1])
+                if self._profile.shared:  # The reply holds up the next command
+                    self._up_free += size / rate
+                    self._down_free = self._up_free
+                else:
+                    self._down_free = max(self._up_free, self._down_free) + size / rate
+                self._replies.append((self._down_free + trip / 2, response))
 
     def receive_packet(self) -> Packet:
         if not self._replies:
@@ -145,12 +117,12 @@ class EmulatedClient:
         pass
 
 
-def open_client(link: str, host_hop: bool = True, seed: int = 1, clock=None) -> EmulatedClient:
-    return EmulatedClient(profile_of(link, host_hop), seed, clock)
+def open_client(link: str, host_hop: bool = True, clock=None) -> EmulatedClient:
+    return EmulatedClient(profile_of(link, host_hop), clock)
 
 
-def _serve(connection, profile: Profile, seed: int) -> None:
-    client = EmulatedClient(profile, seed)
+def _serve(connection, profile: Profile) -> None:
+    client = EmulatedClient(profile)
     connection.send(True)
     while True:
         try:
@@ -169,9 +141,9 @@ class RemoteClient:
     which the kit never does, and the frame rate would measure the PC instead of the link.
     """
 
-    def __init__(self, profile: Profile, seed: int = 1):
+    def __init__(self, profile: Profile):
         self._connection, far = multiprocessing.Pipe()
-        self._process = multiprocessing.get_context("spawn").Process(target=_serve, args=(far, profile, seed), daemon=True)
+        self._process = multiprocessing.get_context("spawn").Process(target=_serve, args=(far, profile), daemon=True)
         self._process.start()
         far.close()
         self._connection.recv()  # Importing takes a while, and must not count as link time
@@ -197,5 +169,5 @@ class RemoteClient:
         self._process.join(_REPLY_WAIT_S)
 
 
-def open_remote(link: str, seed: int = 1) -> RemoteClient:
-    return RemoteClient(profile_of(link), seed)
+def open_remote(link: str) -> RemoteClient:
+    return RemoteClient(profile_of(link))

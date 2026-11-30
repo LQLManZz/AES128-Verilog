@@ -7,8 +7,8 @@ set project [file normalize [file dirname [info script]]/../../../AES-GCM-Libero
 set out $project/bitstreams
 
 set roots {
-    aes128_spi_wrapper  aes128_uart_wrapper  aes128_uart_12m_top
-    aes256_spi_wrapper  aes256_uart_wrapper  aes256_uart_12m_top
+    aes128_spi_wrapper  aes128_fx2_top  aes128_uart_12m_top
+    aes256_spi_wrapper  aes256_fx2_top  aes256_uart_12m_top
 }
 if {$argc > 0} { set roots $argv }
 

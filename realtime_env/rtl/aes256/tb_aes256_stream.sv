@@ -1,8 +1,8 @@
 //=============================================================================
 // Testbench: tb_aes256_stream.sv
 // Directory: realtime_env/rtl/aes256/
-// Description: Plays a recorded host session against the SPI or UART wrapper
-//              at bit level. realtime_env/host/rtl_sim.py generates the
+// Description: Plays a recorded host session against the SPI wrapper or the
+//              12 Mbaud UART (aes_uart_cdc_wrapper) at bit level. realtime_env/host/rtl_sim.py generates the
 //              stimulus and checks the answers against the software model.
 //
 // +stim=<file>: one "frame" per line: <byte count> <expected reply bytes> <hex bytes>
@@ -17,8 +17,8 @@ module tb_aes256_stream #(
     parameter bit USE_SPI   = 1'b1,
     parameter int KEY_BITS  = 256,
     parameter int SCLK_PS   = 33_333,   // Deliberately not a multiple of the 20 ns clock
-    parameter int BAUD_RATE = 2_000_000,
-    parameter int UART_CLK_HZ = 0       // Non-zero: UART on its own clock (aes_uart_cdc_wrapper)
+    parameter int BAUD_RATE = 12_000_000,
+    parameter int UART_CLK_HZ = 120_000_000  // The UART clock of aes_uart_12m_top
 );
 
     localparam int  CLK_FREQ_HZ = 50_000_000;
@@ -47,16 +47,12 @@ module tb_aes256_stream #(
             aes256_spi_wrapper #(.CLK_FREQ_HZ(CLK_FREQ_HZ)) dut (.*);
         end else if (USE_SPI) begin : gen_dut
             aes128_spi_wrapper #(.CLK_FREQ_HZ(CLK_FREQ_HZ)) dut (.*);
-        end else if (UART_CLK_HZ != 0) begin : gen_dut
+        end else begin : gen_dut
             localparam realtime UART_CLK_HALF = 0.5s / real'(UART_CLK_HZ);
             always #(UART_CLK_HALF) clk_uart = ~clk_uart;
             aes_uart_cdc_wrapper #(
                 .KEY_BITS(KEY_BITS), .CLK_FREQ_HZ(CLK_FREQ_HZ), .UART_CLK_HZ(UART_CLK_HZ), .BAUD_RATE(BAUD_RATE)
             ) dut (.*);
-        end else if (KEY_BITS == 256) begin : gen_dut
-            aes256_uart_wrapper #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE)) dut (.*);
-        end else begin : gen_dut
-            aes128_uart_wrapper #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE)) dut (.*);
         end
     endgenerate
 

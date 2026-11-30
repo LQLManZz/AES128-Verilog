@@ -8,7 +8,6 @@ set common $rtl/common
 source $common/link_core.tcl
 
 foreach key_bits {256 128} {
-    link_hdl $rtl/aes$key_bits/aes${key_bits}_uart_wrapper.sv
     link_hdl $rtl/aes$key_bits/aes${key_bits}_uart_12m_top.sv
 }
 

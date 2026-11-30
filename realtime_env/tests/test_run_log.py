@@ -37,7 +37,7 @@ def test_an_error_is_logged_with_its_traceback(logs_in_tmp, tmp_path, monkeypatc
 
 
 def test_a_locked_command_writes_no_log(logs_in_tmp):
-    assert main(["camera", "--link", "spi40", "--key", KEY, "--iv", IV]) == 2
+    assert main(["camera", "--link", "fx2", "--key", KEY, "--iv", IV]) == 2
     assert not logs_in_tmp.exists() or not list(logs_in_tmp.iterdir())
 
 

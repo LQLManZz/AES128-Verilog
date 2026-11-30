@@ -19,7 +19,6 @@ realtime_env/
 │   ├── aes128/              # Wrappers and testbench for AES-128
 │   ├── aes256/              # Wrappers and testbenches for AES-256
 │   └── legacy/              # Earlier wrappers and backups, not built
-├── esp32_bridge/            # ESP-IDF firmware: Wi-Fi to SPI
 └── docs/
 ```
 

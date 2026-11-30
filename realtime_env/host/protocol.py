@@ -33,7 +33,6 @@ RESP_VERIFY_RESULT = 0x92  # Length: 1, see VERIFY_PASS / VERIFY_FAIL
 RESP_ERR_UNKNOWN   = 0xE0
 RESP_ERR_LEN       = 0xE1
 RESP_ERR_TIMEOUT   = 0xE2  # Length: 1, the packet's opcode: it stopped arriving halfway
-RESP_BRIDGE_ERR    = 0xEF  # Length: 1, the SPI status byte. Sent by esp32_bridge, never by the IP
 
 VERIFY_PASS = b"\x01"
 VERIFY_FAIL = b"\x00"  # The IP withholds the plaintext, so no RESP_CIPHERTEXT comes first
@@ -49,7 +48,6 @@ CMD_NAMES = {
 }
 
 RESP_NAMES = {
-    RESP_BRIDGE_ERR: "BRIDGE_SPI_STATUS",
     RESP_ACK_KEY:       "ACK_KEY",
     RESP_ACK_IV:        "ACK_IV",
     RESP_ACK_AAD:       "ACK_AAD",
@@ -78,7 +76,7 @@ BLOCK_BYTES     = 16
 MAX_DATA_BLOCKS = 15   # LENGTH is 8-bit and cnt_pt_blocks is 4-bit, so 16 blocks wrap to 0
 MAX_DATA_BYTES  = MAX_DATA_BLOCKS * BLOCK_BYTES
 
-DEFAULT_BAUD_RATE = 2_000_000  # Divides 50 MHz exactly (see BAUD_RATE in the UART wrappers)
+DEFAULT_BAUD_RATE = 12_000_000  # uart12m: 10 clocks per bit of the 120 MHz UART clock
 BURST_MESSAGES    = 32         # Messages in flight: keeps both FIFOs of aes_gcm_engine from filling
 
 

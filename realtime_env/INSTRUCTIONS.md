@@ -2,32 +2,37 @@
 
 Tài liệu này dành cho build bitstream, nối dây và đưa lên PolarFire SoC Discovery Kit. Cách dùng script nằm trong [README.md](README.md), định dạng lệnh nằm trong [docs/protocol.md](docs/protocol.md).
 
-**Trạng thái:** code đã qua mô phỏng RTL trong QuestaSim, sáu Design Root đã qua Verify Timing và đã có file nạp. **Chưa nạp board, chưa chạy thử toàn chuỗi ESP32 tới FPGA.** Xem mục 9 và 10.
+**Trạng thái:** `uart12m` đã chạy trên kit. `fx2` (CY7C68013A) đã qua mô phỏng RTL với mô hình FX2LP, Verify Timing và đã có file nạp `aes256_fx2_top.job`, `aes128_fx2_top.job`, **chưa nối board**. `spi30` đã qua mô phỏng và Verify Timing, chưa nối board. `uart2m` và `spi40` (ESP32-S3) đã bỏ từ 08/11/2026. Xem mục 9 và 10.
 
 ```
-spi40:    PC ─ Wi-Fi ─► ESP32-S3 ─► spi_link (miền SCLK) ─┐
-          (host/esp_link.py)  (J5) ◄─ TX FIFO ◄───────────┤
-spi30:    PC ─ USB ─► FT232H ─────► spi_link ─────────────┤
-                                                          ├─ aes_gcm_engine: RX FIFO ─► parser ─► FSM + lõi GCM ─► builder
-uart2m:   USB-UART ─► uart_rx, uart_tx ───────────────────┤
-          (J6, E14/E15)                                   │
-uart12m:  FT4232HL kênh D ─► uart_rx, uart_tx (120 MHz) ─► uart_cdc_link ─┘
-          (J4, W21/Y21)
+uart12m:  FT4232HL kênh D ─► uart_rx, uart_tx (120 MHz) ─► uart_cdc_link ─┐
+          (J4, W21/Y21)                                                    │
+fx2:      PC ─ USB 2.0 ─► CY7C68013A slave FIFO ─► fx2_fifo_link ──────────┼─ aes_gcm_engine: RX FIFO ─► parser ─► FSM + lõi GCM ─► builder
+          (host/fx2_link.py)   (J10, IFCLK 25 MHz)                          │
+spi30:    PC ─ USB ─► FT232H ─► spi_link (miền SCLK) ───────────────────────┘
+          (J5)
 ```
 
 ## 1. Mô phỏng trước khi đụng phần cứng
 
-Cần `pip install -r realtime_env/requirements.txt` và QuestaSim đi kèm Libero. Từ 03/11/2026, mọi đường truyền khác `uart12m`, `--sim rtl`, `--sim emu`, các lệnh `sample`, `wifi-test`, `selftest` và các cờ menu thường không hỏi đều cần `--advanced`, như trong các lệnh dưới đây. Nếu Libero không nằm ở `C:\Microchip\Libero_SoC_2026.1`, đặt biến môi trường `QUESTA_BIN` trỏ tới thư mục `QuestaSim_Pro\win64`.
+Cần `pip install -r realtime_env/requirements.txt` và QuestaSim đi kèm Libero. Mọi đường truyền khác `uart12m`, `--sim rtl`, `--sim emu`, các lệnh `sample`, `selftest` và các cờ menu thường không hỏi đều cần `--advanced`, như trong các lệnh dưới đây. Nếu Libero không nằm ở `C:\Microchip\Libero_SoC_2026.1`, đặt biến môi trường `QUESTA_BIN` trỏ tới thư mục `QuestaSim_Pro\win64`.
 
 ```bash
 python realtime_env/main.py --advanced sample -o realtime_env/input/color_test.png --size 64x64
 ```
 
 ```bash
-python realtime_env/main.py --advanced image realtime_env/input/color_test.png --link spi40 --sim rtl --size 64x64 --key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4 --iv cafebabefacedbad00000001 --aad feedfacedeadbeeffeedfacedeadbeef
+python realtime_env/main.py --advanced image realtime_env/input/color_test.png --link fx2 --sim rtl --size 64x64 --key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4 --iv cafebabefacedbad00000001 --aad feedfacedeadbeeffeedfacedeadbeef
 ```
 
-Đổi `--link` thành `spi30`, `uart12m`, `uart2m` để mô phỏng đúng tốc độ của từng link. Thêm `--tamper-chunk 7` để xem IP từ chối chunk bị sửa. Mô phỏng 256×256 mất vài phút.
+Đổi `--link` thành `spi30` hoặc `uart12m` để mô phỏng đúng tốc độ của từng link. Với `fx2`, `--sim rtl` chạy `tb_fx2_stream`: RTL thật cộng một mô hình CY7C68013A. Mô hình gồm EP2/EP6 double-buffer 512 B, cờ trễ 13,5 ns, FD trễ 15 ns và USB 40 MB/s dùng chung hai chiều. Nó dừng mô phỏng nếu FPGA vi phạm giao thức:
+
+- đọc EP2 khi rỗng, ghi EP6 khi đầy;
+- gửi PKTEND khi gói đang rỗng;
+- dùng sai FIFOADR;
+- lái FD cùng lúc với FX2LP.
+
+Thêm `--tamper-chunk 7` để xem IP từ chối chunk bị sửa. Mô phỏng 256×256 mất vài phút.
 
 | Bước | In ra |
 |---|---|
@@ -43,22 +48,21 @@ python realtime_env/main.py --advanced image realtime_env/input/color_test.png -
 `--sim emu` dùng software model để trả lời, nhưng trả theo đúng lịch của `--link`, qua cùng hàm `transfer()` với phần cứng. Model chạy ở process riêng, đúng vai trò của FPGA, để không chiếm GIL của các luồng camera. Lệnh này chạy camera từ file video, có window:
 
 ```bash
-python realtime_env/main.py --advanced camera --link spi40 --sim emu --key <hex> --iv <hex> --source clip.avi --realtime --loop
+python realtime_env/main.py --advanced camera --link fx2 --sim emu --key <hex> --iv <hex> --source clip.avi --realtime --loop
 ```
 
 | Ràng buộc | Giá trị | Nguồn |
 |---|---|---|
-| Wi-Fi `spi40` | 4 340 và 3 636 KB/s, hai chiều cùng lúc tổng 3 992 KB/s | `wifi-test --spi-load` đo thật, SPI chạy liên tục |
-| RTT Wi-Fi mỗi burst | Trung bình 3,6 ms, tối đa 17,2 ms, tối thiểu 1,5 ms là giả định | `wifi-test --spi-load` đo thật |
-| Đoạn SPI và UART | Lịch khớp bảng RTL trong khoảng ±10% | Hiệu chỉnh theo ảnh 64×64 |
+| `uart12m`, `spi30` | Lịch khớp bảng RTL trong khoảng ±10%, hai chiều chạy song song | Hiệu chỉnh theo ảnh 64×64 |
+| `fx2` | 11,85 MB/s cho tổng byte hai chiều, một chiều một lúc | `tb_fx2_stream`, ảnh 64×64: 26 796 B trong 2,262 ms |
 | Burst | 32 message, 240 B mỗi chunk | Giống phần cứng |
-| Trễ USB của `spi30`, `uart12m`, `uart2m` | 1 ms mỗi burst | Giả định, chưa đo |
+| Trễ USB | 1 ms mỗi burst | Giả định, chưa đo |
 
-- **Chưa mô phỏng:** ESP32 chép packet thật giữa Wi-Fi và SPI, nhiễu Wi-Fi ngoài bài đo, mất kết nối.
-- **`spi30` đi qua `transfer()` chung,** nên chỉ mô phỏng thời gian, không kiểm tra code FT232H.
+- **`fx2` tính chung hai chiều** vì `aes_gcm_engine` không nhận lệnh mới khi đang gửi phản hồi, và USB 2.0 là half-duplex.
+- **`spi30` và `fx2` đi qua `transfer()` chung,** nên chỉ mô phỏng thời gian, không kiểm tra code FT232H hay pyusb.
 - `--sim model` nhanh hơn nhưng không có ràng buộc thời gian, nên fps của nó không có ý nghĩa.
 
-Cờ thêm của `camera`, đều cần `--advanced`. Bộ đệm cố định 2 khung, `--buffer-frames` đã bỏ từ 03/11/2026:
+Cờ thêm của `camera`, đều cần `--advanced`:
 
 | Cờ | Tác dụng |
 |---|---|
@@ -66,9 +70,8 @@ Cờ thêm của `camera`, đều cần `--advanced`. Bộ đệm cố định 2
 | `--loop` | Phát lặp lại `--source` |
 | `--tamper-every N` | Lật 1 bit ciphertext mỗi N khung để xem trạng thái `TAG FAIL` |
 | `--codec jpeg` | Dùng JPEG thay H.264 mặc định, mỗi khung độc lập, bỏ được khung cũ nhất khi đường truyền chậm |
-| `--paced` | Chỉ `spi40`: ESP32 tự điều phối burst, xem mục 6 |
 
-Testbench tự kiểm tra, chạy từ gốc repo:
+Testbench tự kiểm tra, chạy từ gốc repo. Hai testbench đầu chạy `aes_uart_cdc_wrapper` ở 12 Mbaud, đúng đường `uart12m`:
 
 ```bash
 "C:\Microchip\Libero_SoC_2026.1\Libero_SoC\QuestaSim_Pro\win64\vsim.exe" -c -do "set KEY_BITS 256; set TB tb_aes256_uart_wrapper; do realtime_env/rtl/common/run_tb.do"
@@ -82,21 +85,32 @@ Testbench tự kiểm tra, chạy từ gốc repo:
 "C:\Microchip\Libero_SoC_2026.1\Libero_SoC\QuestaSim_Pro\win64\vsim.exe" -c -do "set KEY_BITS 256; set TB tb_uart_phy; do realtime_env/rtl/common/run_tb.do"
 ```
 
+Đo trần riêng của engine khi được cấp 1 byte mỗi clock, như một FIFO song song, chạy trong `realtime_env/`:
+
+```bash
+python -m host.engine_ceiling 24 1
+```
+
 ## 2. Chọn bitstream
 
 Mỗi link cần bitstream riêng. Constraint nằm trong `realtime_env/rtl/common/`.
 
 | `--link` | Design Root AES-256 | Design Root AES-128 | Constraint |
 |---|---|---|---|
-| `spi40`, `spi30` | `aes256_spi_wrapper` | `aes128_spi_wrapper` | `aes_spi.pdc`, `aes_spi.sdc` |
 | `uart12m` | `aes256_uart_12m_top` | `aes128_uart_12m_top` | `aes_uart_12m.pdc`, `aes_uart_12m.sdc` |
-| `uart2m` | `aes256_uart_wrapper` | `aes128_uart_wrapper` | `aes_uart.pdc`, `aes_uart.sdc` |
+| `fx2` | `aes256_fx2_top` | `aes128_fx2_top` | `aes_fx2.pdc`, `aes_fx2.sdc` |
+| `spi30` | `aes256_spi_wrapper` | `aes128_spi_wrapper` | `aes_spi.pdc`, `aes_spi.sdc` |
 
 Host phải khớp bitstream: key 32 byte cho AES-256, 16 byte cho AES-128. Key sai độ dài bị trả `ERR_LEN_MISMATCH`.
 
 ## 3. Build trong Libero
 
-Project `AES-GCM-Libero/` đã chứa lõi 128 và 256 cùng sáu root trên. Project bị gitignore nên không có trong commit. Hai file `SubWord.sv` giống hệt nhau nên project chỉ link `RTL/Key_Expansion_256/SubWord.sv`, vì một tên module chỉ link được một lần. Libero lưu kết quả theo root, trong `designer/<root>/` và `synthesis/<root>.vm`.
+Project `AES-GCM-Libero/` chứa lõi 128 và 256. Project bị gitignore nên không có trong commit. Hai file `SubWord.sv` giống hệt nhau nên project chỉ link `RTL/Key_Expansion_256/SubWord.sv`, vì một tên module chỉ link được một lần. Libero lưu kết quả theo root, trong `designer/<root>/` và `synthesis/<root>.vm`.
+
+**Trước lần export đầu sau khi đổi link:**
+
+- Project nào chưa có hai root `fx2` thì chạy `build_fx2.tcl` một lần như ở phần "Dựng lại từ đầu" dưới đây. Project trên máy này đã có từ 08/11/2026.
+- Bỏ link tới `aes*_uart_wrapper.sv`, `aes_uart.pdc`, `aes_uart.sdc` của `uart2m` cũ nếu còn, vì các file này đã bị xoá. Project trên máy này đã bỏ.
 
 **Tạo file nạp cho cả sáu root**, chạy từ gốc repo:
 
@@ -104,12 +118,18 @@ Project `AES-GCM-Libero/` đã chứa lõi 128 và 256 cùng sáu root trên. Pr
 "C:\Microchip\Libero_SoC_2026.1\Libero_SoC\Designer\bin\libero.exe" SCRIPT:realtime_env/rtl/common/export_bitstreams.tcl
 ```
 
-Thêm `"SCRIPT_ARGS:aes256_spi_wrapper"` để chỉ tạo một root. Script ghi `AES-GCM-Libero/bitstreams/<root>.job` và `<root>_job.digest`. Libero tự chạy lại bước đã lỗi thời, nên sau khi sửa RTL chỉ cần chạy lại lệnh này. Root không đạt timing bị in `FAILED` và không có file `.job`. Đóng Libero GUI trước khi chạy. Cả sáu root hết khoảng 55 phút lần đầu, vì lần export đầu của một root có thể chạy lại Place and Route, những lần sau khoảng 4 phút mỗi root. Digest fabric trước và sau lần chạy lại đó trùng nhau.
+- Thêm `"SCRIPT_ARGS:aes256_fx2_top"` để chỉ tạo một root.
+- Script ghi `AES-GCM-Libero/bitstreams/<root>.job` và `<root>_job.digest`.
+- Libero tự chạy lại bước đã lỗi thời, nên sau khi sửa RTL chỉ cần chạy lại lệnh này.
+- Root không đạt timing bị in `FAILED` và không có file `.job`.
+- Đóng Libero GUI trước khi chạy.
+- Nếu Libero báo không có quyền ghi vào `bitstreams`, thư mục đang mang thuộc tính read-only của Windows: chạy `attrib -R AES-GCM-Liberoitstreams` rồi chạy lại.
+- Lần export đầu của một root có thể chạy lại Place and Route; những lần sau khoảng 4 phút mỗi root.
 
 **Nạp lên kit**, chỉ đổi tên root theo bảng ở mục 2:
 
 ```bash
-"C:\Microchip\Libero_SoC_2026.1\Libero_SoC\Designer\bin\FPExpress.exe" SCRIPT:realtime_env/rtl/common/flash.tcl "SCRIPT_ARGS:aes256_spi_wrapper" console_mode:show
+"C:\Microchip\Libero_SoC_2026.1\Libero_SoC\Designer\bin\FPExpress.exe" SCRIPT:realtime_env/rtl/common/flash.tcl "SCRIPT_ARGS:aes256_fx2_top" console_mode:show
 ```
 
 Thêm `READ_IDCODE` sau tên root để thử kết nối mà không ghi gì lên kit. Hoặc mở file `.job` trong FlashPro Express rồi chọn PROGRAM.
@@ -129,64 +149,77 @@ source $REPO/realtime_env/rtl/common/build_12m.tcl
 ```
 
 ```tcl
-source $REPO/realtime_env/rtl/common/build_spi.tcl
+source $REPO/realtime_env/rtl/common/build_fx2.tcl
 ```
 
 ```tcl
-source $REPO/realtime_env/rtl/common/build_2m.tcl
+source $REPO/realtime_env/rtl/common/build_spi.tcl
 ```
 
 Mỗi script tự thêm file, gán constraint và chạy hai key size tới Verify Timing, khoảng 15 phút. Kết quả thay đổi nhẹ theo từng lần place and route, nên sau mỗi lần build cần kiểm tra:
 
 - Không có slack âm ở mọi clock.
 - `clk` và `spi_sclk` nằm trên global trong `<root>_glb_net_report.xml`.
-- `byte_fifo` ra LSRAM: 2 khối ở dòng SPI.
+- `byte_fifo` ra LSRAM.
 
 `uart12m` giữ IP ở 50 MHz, chỉ UART chạy 120 MHz từ PF_CCC. Tốc độ chậm hơn chỉ cần đổi `BAUD_RATE` của root, vì 120 MHz chia chẵn cho 12, 8, 6, 4, 3, 2 và 1 Mbaud. FT4232HL không hỗ trợ 7, 9, 10, 11 Mbaud.
 
-Ở root 50 MHz, baud nên chia chẵn 50 MHz:
-
-| Baud | Chia | Sai số | Ghi chú |
-|---|---|---|---|
-| 1 000 000 | 50 | 0 | Hầu hết adapter |
-| 2 000 000 | 25 | 0 | `uart2m` |
-| 3 000 000 | 16,67 | 4,2% | Tránh |
-| 5 000 000 | 10 | 0 | Cần adapter hi-speed; bộ chia phía adapter có thể lệch khoảng 1% |
-| 12 000 000 | 4,17 | 4,2% | Vượt ngưỡng ±3% của FTDI, phải dùng `uart12m` |
+`fx2` không cần PF_CCC: IFCLK là một thanh ghi chia đôi clock 50 MHz, nên link và engine chung một miền clock. Input và output delay trong `aes_fx2.sdc` lấy từ datasheet CY7C68013A (IFCLK cấp từ ngoài), cộng giả định khoảng 1 ns cho dây nối. Phải kiểm lại khi bring-up.
 
 ## 4. Nối dây
 
 **Đối chiếu schematic của kit trước khi cắm dây.** Bảng chân trong User Guide bị lệch cột khi đọc, và tên tín hiệu J5 suy ra từ thứ tự chuẩn mikroBUS. J45 phải đóng 1-2 để Bank 1 chạy 3,3 V.
 
-**SPI**, ESP32-S3 N16R8 cho `spi40` hoặc FT232H cho `spi30`. FT4232HL trên kit không dùng được vì kênh D nối fabric không có MPSSE:
+**`fx2`**, board CY7C68013A loại 56 chân, nối vào header Raspberry Pi J10. Chế độ slave FIFO 8-bit đồng bộ, FPGA cấp IFCLK 25 MHz:
 
-| Tín hiệu | J5 | Chân FPGA | ESP32-S3 | FT232H |
+| Tín hiệu | FX2LP | J10 | Chân FPGA | Hướng (nhìn từ FPGA) |
 |---|---|---|---|---|
-| CS | 3 | C16 | GPIO10 | D3 |
-| SCK | 4 | E17 | GPIO12 | D0 |
-| MISO | 5 | A18 | GPIO13 | D2 |
-| MOSI | 6 | E11 | GPIO11 | D1 |
-| GND | 8 | GND | GND | GND |
+| IFCLK | IFCLK | 7 | E12 | Ra |
+| FD0..FD7 | PB0..PB7 | 29, 31, 33, 35, 37, 32, 36, 38 | D17, D18, A15, B19, B17, B20, B15, B14 | Hai chiều |
+| SLWR | RDY1 | 11 | G18 | Ra |
+| SLRD | RDY0 | 13 | F21 | Ra |
+| SLOE | PA2 | 15 | F20 | Ra |
+| PKTEND | PA6 | 16 | E21 | Ra |
+| FIFOADR0, FIFOADR1 | PA4, PA5 | 8, 10 | A20, B21 | Ra |
+| FLAGA (EP2 rỗng) | CTL0 | 18 | F19 | Vào |
+| FLAGB (EP6 đầy) | CTL1 | 22 | A19 | Vào |
+| Ready | PA7 | 12 | E10 | Vào, pull-down |
+| GND | GND | 6, 9, 14, 20, 25 | GND | |
 
-Dây dưới 10 cm, không nối nguồn giữa hai mạch. Bốn chân GPIO này là IO_MUX của SPI2. Không dùng GPIO33-37 vì PSRAM chiếm. Module thẻ SD trong `test/` đang nối đúng bốn chân đó, nên khi nối FPGA phải tháo module SD.
+- **Không nối nguồn giữa hai board.** FX2LP lấy nguồn từ cổng USB của nó, kit lấy từ J4; chỉ nối GND.
+- **Dây dưới 10 cm**, nên dùng cáp dẹt có dây GND xen giữa. J10 chân 3 và 5 là I2C, để trống.
+- **Tháo jumper EEPROM** trên board FX2LP, hoặc dùng board có EEPROM trống, để chip hiện `04B4:8613`. Firmware do host nạp vào RAM mỗi lần mở link, nên không cần EEPROM.
+- **PA7 là tín hiệu ready.** Firmware kéo nó lên sau khi cài FIFO. Khi 8051 bị giữ reset, chân này thả nổi và pull-down trong FPGA giữ link và engine ở reset. Vì vậy mỗi lần host nạp lại firmware, engine được reset sạch.
 
 **`uart12m`**, không cần nối dây hay adapter. Cáp USB-C ở J4 vừa cấp nguồn vừa là đường dữ liệu: `UART_D` của FT4232HL nối W21 (FPGA RX) và Y21 (FPGA TX) ở Bank 0, 1,8 V, theo reference design của Microchip. Chân lấy từ `MPFS_DISCOVERY_UARTS.pdc` và FIR demo của Microchip, chưa đối chiếu schematic.
 
-Windows hiện kit thành ba cổng `FlashPro5 Port`. Kênh D là cổng có USB serial kết thúc bằng `D`. Không có `-p`, `uart12m` tự chọn cổng này. Menu cũng tự tìm kênh D và ghi cổng ở dòng đầu; chỉ khi không thấy kit nó mới hỏi `Cổng COM:` một lần cho cả phiên. COM thấp nhất, kênh B, không nối IP mà liên tục trả về `0x00`, nên chọn nhầm sẽ báo `expected ACK_KEY, received UNKNOWN (0x00)`.
+Windows hiện kit thành ba cổng `FlashPro5 Port`. Kênh D là cổng có USB serial kết thúc bằng `D`.
+
+- Không có `-p`, `uart12m` tự chọn cổng này.
+- Menu cũng tự tìm kênh D và ghi cổng ở dòng đầu. Chỉ khi không thấy kit nó mới hỏi `Cổng COM:`, một lần cho cả phiên.
+- COM thấp nhất là kênh B, không nối IP mà liên tục trả về `0x00`. Chọn nhầm sẽ báo `expected ACK_KEY, received UNKNOWN (0x00)`.
 
 **Đặt latency timer 1 ms** trong Device Manager > Ports > cổng kênh D > Port Settings > Advanced, rồi rút và cắm lại kit. Mặc định 16 ms cộng thêm khoảng 16 ms mỗi burst: khung 29 KB đo được 97 ms, tức 10 fps, thay vì khoảng 37 ms theo lịch.
 
 `UART_D` không có RTS/CTS, nên không có flow control phần cứng. Giữ `--window` mặc định: gửi 124 message một lượt đã làm tràn FIFO và IP trả `ERR_UNKNOWN_CMD`.
 
-FT4232HL chỉ đệm 2 KB mỗi kênh. Khi driver USB của Windows chậm đọc hơn khoảng 1,7 ms, phần phản hồi vượt 2 KB bị mất và Windows báo `CE_OVERRUN`. Trước ngày 03/11/2026 host gửi 32 message rồi mới đọc, tức để khoảng 8,4 KB phản hồi chờ: ảnh 512×512 lệch khung ở 16 trên 40 lần chạy, lỗi dạng `expected AUTH_TAG, received UNKNOWN`. Nay `links.stream()` gửi message kế tiếp ngay khi đọc xong một message và giữ phần phản hồi chưa đọc dưới `UART_RX_BUDGET` = 1 900 byte, khoảng 7 message. Đo trên kit: 0 lỗi trong 60 lần, tốc độ vẫn 0,78 MB/s.
+FT4232HL chỉ đệm 2 KB mỗi kênh. Khi driver USB của Windows chậm đọc hơn khoảng 1,7 ms, phần phản hồi vượt 2 KB bị mất và Windows báo `CE_OVERRUN`.
 
-**`uart2m`**, cần adapter USB-UART ngoài:
+- `links.stream()` gửi message kế tiếp ngay khi đọc xong một message, và giữ phần phản hồi chưa đọc dưới `UART_RX_BUDGET` = 1 900 byte, khoảng 7 message.
+- Đo trên kit: 0 lỗi trong 60 lần, tốc độ vẫn 0,78 MB/s.
+- `fx2` không cần giới hạn này: FX2LP NAK host khi đầy, và một luồng riêng đọc EP6 liên tục.
 
-| Tín hiệu | J6 | Chân FPGA | Adapter |
+**`spi30`**, FT232H nối mikroBUS J5. FT4232HL trên kit không dùng được vì kênh D nối fabric không có MPSSE:
+
+| Tín hiệu | J5 | Chân FPGA | FT232H |
 |---|---|---|---|
-| `uart_rx` | 3 | E14 | TX |
-| `uart_tx` | 4 | E15 | RX |
+| CS | 3 | C16 | D3 |
+| SCK | 4 | E17 | D0 |
+| MISO | 5 | A18 | D2 |
+| MOSI | 6 | E11 | D1 |
 | GND | 8 | GND | GND |
+
+Dây dưới 10 cm, không nối nguồn giữa hai mạch.
 
 ## 5. Cài FT232H cho `spi30`
 
@@ -201,38 +234,41 @@ python -c "from pyftdi.ftdi import Ftdi; Ftdi.show_devices()"
 
 URL thường là `ftdi://ftdi:232h/1`, đổi bằng `--ftdi-url`.
 
-## 6. Firmware ESP32-S3 cho `spi40`
+## 6. Cài FX2LP cho `fx2`
 
-Firmware nằm trong `esp32_bridge/`, dùng ESP-IDF qua PlatformIO. Lần build đầu tự tải ESP-IDF và toolchain.
+Không cần SDCC hay Keil:
 
-1. Sao chép `src/secrets.h.example` thành `src/secrets.h`, đặt tên và mật khẩu AP. File này bị gitignore.
-2. Build và nạp, chạy trong `realtime_env/esp32_bridge/`:
+- Firmware chỉ là một dãy ghi thanh ghi rồi lặp vô hạn, nên `host/fx2_firmware.py` tự dịch ra mã 8051.
+- `host/fx2_link.py` nạp mã này vào RAM qua vendor request `0xA0` mỗi lần mở link.
 
-```bash
-C:\Users\long5\.platformio\penv\Scripts\pio.exe run -t upload
-```
+Các bước cài:
 
-3. Nhấn RESET trên board.
-4. Nối Wi-Fi PC vào AP vừa đặt. PC sẽ mất Internet trong lúc nối AP này.
-5. Đo riêng đoạn Wi-Fi:
+1. Chạy `pip install pyusb libusb-package` (đã có trong `requirements.txt`). `libusb-package` mang theo `libusb-1.0.dll` cho Windows.
+2. Cắm FX2LP, mở [Zadig](https://zadig.akeo.ie), chọn thiết bị `04B4:8613` và cài **WinUSB**.
+3. Kiểm tra, chạy trong `realtime_env/`:
 
 ```bash
-python realtime_env/main.py --advanced wifi-test --out wifi_idf_result.txt
+python -c "from host import fx2_link; print(fx2_link.find_device())"
 ```
 
-Đo lại khi SPI chạy liên tục ở 40 MHz, không cần nối FPGA:
+Nếu board có EEPROM chứa firmware khác, chip sẽ hiện VID:PID khác. Khi đó tháo jumper EEPROM, hoặc truyền `--fx2-id VID:PID`.
+
+Firmware cài các thanh ghi sau, theo trình tự slave FIFO của Cypress:
+
+| Thanh ghi | Giá trị | Ý nghĩa |
+|---|---|---|
+| `IFCONFIG` | `0x03` | IFCLK từ FPGA, đồng bộ, slave FIFO |
+| `EP2CFG`, `EP6CFG` | `0xA2`, `0xE2` | EP2 OUT, EP6 IN, bulk, 512 B, double-buffer |
+| `EP2FIFOCFG`, `EP6FIFOCFG` | `0x10`, `0x08` | AUTOOUT, AUTOIN, 8-bit, không gửi gói rỗng |
+| `EP6AUTOINLEN` | 512 | Gói IN tự commit ở 512 B; FPGA gửi PKTEND cho gói ngắn |
+| `PINFLAGSAB` | `0xE8` | FLAGA = EP2 rỗng, FLAGB = EP6 đầy, đều tích cực mức thấp |
+| `PA7` | Ra, mức cao | Báo FPGA đã sẵn sàng |
+
+Nếu cần file `.ihx` cho CyControl hoặc fxload, chạy trong `realtime_env/`:
 
 ```bash
-python realtime_env/main.py --advanced wifi-test --spi-load --out wifi_spi_load.txt
+python -m host.fx2_firmware fx2_slave_fifo.ihx
 ```
-
-ESP32 là đường ống byte: PC gửi cùng packet như UART, ESP32 gói vào frame SPI, bỏ STATUS và số 0 rỗng rồi trả packet về. STATUS khác `0xA0` về PC bằng packet `0xEF`.
-
-**`--paced` để ESP32 tự điều phối burst.** Bình thường PC gửi 32 message rồi chờ phản hồi qua Wi-Fi, nên khung 29 KB tốn 4 lần RTT. Với `BRIDGE PACED`, PC gửi cả khung một lần, `pace.c` giữ giới hạn 32 message ngay cạnh FPGA, và mỗi khung chỉ còn 1 RTT. FPGA ngừng trả lời 0,5 giây thì PC nhận packet `0xEF` với status `0x00`. **Cờ này mặc định tắt vì chưa chạy với FPGA thật.** Khi bring-up, chạy bản thường trước, rồi mới bật `--paced`.
-
-**Không dùng PSRAM, không cần thẻ SD.** Đệm 32 KB mỗi chiều nằm trong RAM nội, còn lại 117 KB heap. **Không tăng đệm này:** với 64 KB mỗi chiều, heap còn 48 KB, Wi-Fi hết RAM để gửi và chiều ESP32 về PC gần như đứng. Đệm lớn hơn cũng không nâng được tốc độ trung bình, vì mọi byte vẫn đi qua Wi-Fi hai lần. DMA qua PSRAM dùng chung băng thông MSPI nên có thể mất dữ liệu. Thẻ SD còn để lại ảnh chưa mã hoá trên thiết bị.
-
-**`input_delay_ns` phải để 0.** FPGA phát MISO ngay tại cạnh lên mà master lấy mẫu, nên master lấy mẫu trễ sẽ đọc nhầm bit sau.
 
 ## 7. Bring-up
 
@@ -244,7 +280,7 @@ Dùng `raw` với vector NIST trước, vì kết quả đã biết. Ví dụ AE
 python realtime_env/main.py raw -p COM12 --key 00000000000000000000000000000000 --iv 000000000000000000000000 --data 00000000000000000000000000000000
 ```
 
-Chạy thêm test NIST qua đúng đường truyền đang dùng:
+Với `fx2`, thay `-p COM12` bằng `--advanced --link fx2`. Chạy thêm test NIST qua đúng đường truyền đang dùng:
 
 ```bash
 python realtime_env/main.py --advanced selftest --aes 256 -p COM12
@@ -256,9 +292,11 @@ Sau đó thử ảnh nhỏ với `--window 1`, nếu khớp model thì bỏ cờ
 python realtime_env/main.py --advanced image realtime_env/input/color_test.png -p COM12 --size 64x64 --window 1 --key <hex> --iv <hex>
 ```
 
-Với `uart12m`, nếu lỗi thì đo W21 và Y21 bằng oscilloscope, rồi build lại ở 8 hoặc 6 Mbaud.
+Nếu lỗi, kiểm tra theo link:
 
-Với `spi40`, `spi30`, kiểm tra STATUS đầu tiên bằng lệnh `raw`. Nếu 40 MHz lỗi, hạ `SCLK_HZ` trong `esp32_bridge/src/main.c` xuống 26 666 667 Hz rồi nạp lại.
+- **`uart12m`:** đo W21 và Y21 bằng oscilloscope, rồi build lại ở 8 hoặc 6 Mbaud.
+- **`fx2`:** đo IFCLK ở J10 chân 7 (25 MHz) và PA7 (phải lên mức cao sau khi host mở link). Nếu host báo `EP2 refused data` thì FPGA chưa đọc: kiểm tra FLAGA, SLRD, SLOE và bitstream.
+- **`spi30`:** kiểm tra STATUS đầu tiên bằng lệnh `raw`.
 
 Khi đã chạy ổn, thay số mô phỏng trong README bằng số đo trên board.
 
@@ -267,7 +305,9 @@ Khi đã chạy ổn, thay số mô phỏng trong README bằng số đo trên b
 | Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
 |---|---|---|
 | `SPI slave is not answering` | MISO treo, sai chân, chưa nạp SPI, thiếu GND | Đo MISO, kiểm tra mục 4 |
-| `Cannot reach the ESP32 bridge` | PC chưa nối AP, chưa nhấn RESET | Kiểm tra Wi-Fi, `--esp-host` |
+| `No FX2LP at 04b4:8613` | Chưa cài WinUSB, EEPROM đổi VID:PID | Zadig, tháo jumper EEPROM, `--fx2-id` |
+| `FX2LP EP2 refused data` | FPGA không đọc: sai bitstream, PA7 thấp, sai chân FLAGA/SLRD | Mục 4 và 7 |
+| `No reply from the FPGA through the FX2LP` | FPGA không ghi EP6 hoặc không gửi PKTEND | Kiểm tra SLWR, PKTEND, FLAGB, FIFOADR |
 | `rx_overflow` | Host gửi vượt RX FIFO | Giảm `--window` |
 | `tx_overflow` | TX FIFO đầy vì host đọc chậm | Giảm `--window` |
 | `bad_op` | Lệch bit SPI, sai mode, dây dài | Giảm SCLK, kiểm tra mode 0 |
@@ -277,123 +317,90 @@ Khi đã chạy ổn, thay số mô phỏng trong README bằng số đo trên b
 | `VERIFY FAIL` | Ciphertext, IV, AAD hoặc tag đã bị đổi | Kiểm tra đường truyền, xem chunk được báo |
 | Chỉ lệch tag so với model | Bitstream build từ RTL cũ, trước khi sửa GHASH | Build lại |
 
-Mỗi kết nối SPI bắt đầu bằng frame `CLEAR`, nên bỏ dở phiên trước không cần reset tay.
+Bỏ dở phiên trước không cần reset tay: mỗi kết nối SPI bắt đầu bằng frame `CLEAR`, còn mỗi lần mở `fx2` thì host nạp lại firmware và engine được reset.
 
 ## 9. Đã và chưa kiểm chứng
 
-Kết quả mô phỏng RTL ngày 01/11/2026 qua `main.py`, ảnh RGB tổng hợp, clock 50 MHz, key, IV và AAD do người dùng đưa. Thời gian là một lượt mã hoá, tính cả frame đọc phản hồi còn lại. Tốc độ tính theo payload, host lý tưởng.
+Kết quả mô phỏng RTL qua `main.py`, ảnh RGB tổng hợp 64×64, clock 50 MHz. Thời gian là một lượt mã hoá, tốc độ tính theo payload, host lý tưởng. Hàng `fx2` đo ngày 08/11/2026 với USB 40 MB/s trong mô hình; các hàng còn lại đo ngày 01/11/2026.
 
 | `--link` | Ảnh | Chunk | Mã hoá | Tốc độ | VERIFY | Pixel |
 |---|---|---|---|---|---|---|
-| `spi40` | 64×64 | 52 | 2,91 ms | 4,22 MB/s | 52/52 | Khớp |
+| `fx2` | 64×64 | 52 | 2,26 ms | 5,43 MB/s | 52/52 | Khớp |
 | `spi30` | 64×64 | 52 | 3,89 ms | 3,16 MB/s | 52/52 | Khớp |
 | `uart12m` | 64×64 | 52 | 13,52 ms | 0,91 MB/s | 52/52 | Khớp |
-| `uart2m` | 64×64 | 52 | 71,62 ms | 0,17 MB/s | 52/52 | Khớp |
 
 **Đã kiểm chứng**
 
-- AES-256 trên RTL: vector TC14, TC15; giải mã tag đúng, tag sai không ra plaintext, thiếu `LOAD_TAG_REF`, packet đứt, khoá sai độ dài, opcode lạ (`tb_aes256_uart_wrapper`, 32/32).
-- AES-128 trên RTL: TC2, TC3, giải mã TC2 (`tb_aes128_uart_wrapper`, 17/17); ảnh 32×32 qua `spi40` và `uart12m`, 13/13 chunk.
-- `raw --file` với file JPEG qua `spi40`, khớp từng byte, 5/5 chunk.
-- Cố ý lật 1 bit ciphertext ở chunk 7: IP báo `FAIL` đúng chunk đó và `decrypted.png` không được ghi.
-- Mọi frame SPI đều có STATUS `0xA0`, tức không overflow.
-- Host: 298 test pytest, gồm cổng serial giả, SPI giả, cầu nối ESP32 giả, menu, camera từ file video, ba luồng xử lý, window vẽ không cần màn hình và lịch `--sim emu`.
-- `pace.c` được biên dịch bằng `gcc` và chạy trong pytest với packet thật của `framing`: burst khớp `framing.batches`, kể cả khi byte đến rời rạc, cả giải mã tag đúng và tag sai. Firmware build không cảnh báo.
-- Window camera thật trên Windows qua cả bốn link với `--sim emu`, hai chế độ giải mã, `--buffer-frames` (đã bỏ từ 03/11/2026), `--paced`, `--realtime` bỏ khung trễ, `--tamper-every` hiện `TAG FAIL` mà không lộ plaintext.
-- UART 12 Mbaud trên RTL: mọi bit TX đúng 10 clock, đủ 256 byte qua hai miền clock khi host đúng baud và lệch ±2% (`tb_uart_phy`).
-- Libero 2026.1, post-layout, ba corner, `MPFS095T-1FCSG325E`:
+- **AES-256 trên RTL qua đường `uart12m`** (`aes_uart_cdc_wrapper`, 12 Mbaud), `tb_aes256_uart_wrapper`, 32/32:
+  - vector TC14, TC15;
+  - giải mã với tag đúng, và tag sai thì không ra plaintext;
+  - thiếu `LOAD_TAG_REF`, packet đứt giữa chừng, khoá sai độ dài, opcode lạ.
+- **AES-128 trên RTL qua cùng đường**, `tb_aes128_uart_wrapper`, 17/17: TC2, TC3, giải mã TC2.
+- **`fx2` trên RTL với mô hình CY7C68013A** (`tb_fx2_stream`):
+  - AES-256 với 2 KB và 24 KB, AES-128 với 5 KB, có AAD;
+  - khớp model từng byte, không vi phạm giao thức slave FIFO;
+  - lần 24 KB: 25 852 lần đọc, 26 404 lần ghi, 104 PKTEND.
+- **Firmware FX2LP:** một trình thông dịch 8051 trong pytest chạy mã đã dịch, kiểm từng thanh ghi đúng thứ tự, rồi kiểm PA7 lên cao.
+- **`Fx2Link` với một FX2LP giả chạy software model:**
+  - đặt alternate setting trước khi nạp firmware;
+  - bỏ phản hồi còn sót của lần chạy trước;
+  - stream khớp model;
+  - báo timeout khi không có trả lời.
+- **Lật bit:** cố ý lật 1 bit ciphertext ở chunk 7 thì IP báo `FAIL` đúng chunk đó, và `decrypted.png` không được ghi.
+- **Host:** toàn bộ test pytest, gồm cổng serial giả, SPI giả, FX2LP giả, menu, camera từ file video, ba luồng xử lý, window vẽ không cần màn hình và lịch `--sim emu`.
+- **UART 12 Mbaud trên RTL** (`tb_uart_phy`): mọi bit TX dài đúng 10 clock, đủ 256 byte qua hai miền clock khi host đúng baud và khi lệch ±2%.
+- **Trên kit:** `uart12m` đã chạy 120 khung video AES-256, 0 khung lỗi tag; ảnh 512×512 không lỗi lần nào trong 60 lần.
+- **Libero 2026.1**, post-layout, ba corner, `MPFS095T-1FCSG325E`:
 
 | Root | 4LUT | DFF | LSRAM | Setup `clk` (ns) | Setup clock link (ns) | Hold nhỏ nhất (ns) |
 |---|---|---|---|---|---|---|
-| `aes256_uart_wrapper` | 33 438 | 8 723 | 1 | +12,353 | | +0,028 |
-| `aes128_uart_wrapper` | 26 526 | 7 178 | 1 | +12,301 | | +0,043 |
 | `aes256_uart_12m_top` | 33 412 | 8 736 | 1 | +10,176 | `clk_uart` +6,251 | +0,066 |
 | `aes128_uart_12m_top` | 26 551 | 7 191 | 1 | +9,809 | `clk_uart` +6,374 | +0,026 |
 | `aes256_spi_wrapper` | 33 504 | 8 812 | 2 | +11,585 | `spi_sclk` +2,309 | +0,056 |
 | `aes128_spi_wrapper` | 26 595 | 7 268 | 2 | +12,152 | `spi_sclk` +1,638 | +0,053 |
+| `aes256_fx2_top` | 33 415 | 8 734 | 1 | +8,454 | I/O FX2: ra +1,254, vào +16,131 | +0,021 |
+| `aes128_fx2_top` | 26 515 | 7 190 | 1 | +9,429 | I/O FX2: ra +1,262, vào +16,130 | +0,061 |
 
-Cả sáu root không có slack âm ở cả setup và hold, độ phủ constraint 99,99%. `clk` chạy 50 MHz, `clk_uart` 120 MHz, `spi_sclk` 40 MHz.
+- **Cả sáu root** không có slack âm ở cả setup và hold. `clk` chạy 50 MHz, `clk_uart` 120 MHz, `spi_sclk` ràng buộc ở 40 MHz.
+- **Độ phủ constraint:** 99,99% với bốn root đầu, 100% với hai root `fx2`.
+- **Bốn root đầu** build trước khi `byte_fifo` có thêm cổng `almost_full`, nên lần export tới Libero sẽ chạy lại chúng.
+- **Hai root `fx2`** build ngày 08/11/2026 và dùng 27 chân I/O:
+  - Đường chặt nhất là `fd_oe` ra FD (+1,25 ns); dữ liệu FD, FIFOADR, SLRD, SLWR còn +2,1 ns trở lên. Thực tế `fd_oe` bật trước lần ghi đầu hai clock, nên đường này còn dư hơn số báo cáo.
+  - Hold I/O nhỏ nhất là +1,6 ns, ở FD vào.
 
 **Chưa kiểm chứng**
 
-- Nạp file `.job` lên kit. Lệnh trong `flash.tcl` mới chạy tới bước tìm programmer, vì kit chưa cắm vào máy.
-- Toàn chuỗi ESP32-S3 tới FPGA: chưa nối J5. Code bóc MISO trong firmware không có test tự động, phải kiểm khi bring-up.
-- `BRIDGE PACED` với FPGA thật: ESP32 đã nhận lệnh và `pace.c` đã qua test, nhưng vòng `spi_task` quanh nó chưa chạy với packet thật.
-- Input và output delay trong `aes_spi.sdc` là giả định, nên slack ở trên không phải số đo trên board.
-- `camera` qua `spi40` và `spi30` trên phần cứng thật. `uart12m` đã chạy 120 khung video AES-256 trên kit, 0 khung lỗi tag.
-- `Ft232hLink` với FT232H thật; `uart2m` với board thật.
-- Mọi số tốc độ trên phần cứng, trừ đoạn Wi-Fi từ PC tới ESP32 ở mục 10.
+- `fx2` với CY7C68013A thật: firmware nạp qua `0xA0`, flag, PKTEND, tốc độ pyusb trên Windows.
+- Alternate setting 1 mặc định của FX2LP (EP2 OUT, EP6 IN bulk 512 B) lấy theo EZ-USB TRM, chưa thử trên chip.
+- Sơ đồ chân J10, J5, W21, Y21 so với schematic của kit.
+- Input và output delay trong `aes_spi.sdc` và `aes_fx2.sdc` là giả định, nên slack không phải số đo trên board.
+- `Ft232hLink` với FT232H thật.
 - Metastability, độ trễ I/O và nhiễu dây, những thứ mô phỏng RTL không thể hiện.
-- Sơ đồ chân J5, J6, W21, Y21 so với schematic của kit.
 
-## 10. Giới hạn SCLK và throughput
+## 10. Giới hạn tốc độ
 
-**Mức chọn: `spi40`, full-duplex 40 MHz, IP giữ 50 MHz.** ESP32-S3 có các mức 80, 40, 26,67 và 20 MHz, giả định nguồn clock 80 MHz. Firmware in tần số thật lúc khởi động và trong lệnh `INFO`.
+**`fx2` bị chặn ở engine, không phải ở USB:**
 
-MISO được phát ngay tại cạnh lên mà master lấy mẫu, nên vòng đi về có cả một chu kỳ SCLK thay vì nửa chu kỳ. Clock-to-out tối thiểu 3,94 ns chính là hold cho master.
+- `fx2_fifo_link` đọc hoặc ghi một byte mỗi 2 chu kỳ IFCLK (12,5 MB/s), vì cờ của FX2LP chỉ phản ánh lần truy cập trước sau một IFCLK.
+- Engine nhận và trả từng byte. `packet_builder` tốn 4 clock cho mỗi byte phản hồi, và parser chờ builder xong mới đọc tiếp.
+- Đo bằng `host/engine_ceiling.py`: 8,66 MB/s payload khi được cấp liên tục, 5,4 MB/s khi host gửi theo burst 32 message.
+- USB 2.0 thực tế đạt 25–40 MB/s nên còn dư. Muốn nhanh hơn thì phải sửa `packet_builder` thành 1 byte mỗi clock trước.
 
-| Tầng | Giới hạn | Nguồn số |
-|---|---|---|
-| CDC trong `spi_link` | Đạt tới 80 MHz, thiếu chunk từ 83,3 MHz | Mô phỏng 64×64, thiết kế ghi 70 MHz để chừa biên |
-| MISO, giả định 5 ns cho master và dây | Khoảng 83 MHz | Tính từ SmartTime |
-| MOSI, giả định input delay 8 ns | Khoảng 49 MHz | Tính từ SmartTime. Muốn 80 MHz thì input delay phải dưới khoảng 4 ns |
+**`spi30`:** CDC trong `spi_link` đạt tới 80 MHz trong mô phỏng, và MOSI với input delay giả định 8 ns giới hạn khoảng 49 MHz, nên 30 MHz còn dư. Giới hạn nằm ở FT232H, tối đa 30 MHz.
 
-**Toàn chuỗi `spi40` đang bị chặn ở Wi-Fi, không phải SPI hay IP.** Số đo trong [BAO_CAO_NGHIEM_THU.md](../test/BAO_CAO_NGHIEM_THU.md), firmware Arduino cửa sổ TCP 5,76 KB:
+**`uart12m`:** 1,2 MB/s mỗi chiều trên dây. Hồi quy 10 546 mẫu từ 92 lần chạy trên kit cho `3,31 ms + KB ÷ 0,823 MB/s` mỗi lần truyền (R² 0,951). Xem [docs/fx2lp_feasibility.md](docs/fx2lp_feasibility.md).
 
-| Đường PC tới ESP32 | PC → board | board → PC | Hai chiều cùng lúc |
-|---|---|---|---|
-| USB-CDC | 230 KB/s | 250 KB/s | Chưa đo |
-| Wi-Fi qua router | 532 KB/s | 538 KB/s | Chưa đo |
-| Wi-Fi AP | 934 KB/s | 997 KB/s | 1 024-1 127 KB/s tổng |
-
-`esp32_bridge` dùng cửa sổ 32 KB, đo bằng `wifi-test` trên PC thật:
-
-| Đường PC tới ESP32 | PC → board | board → PC | Hai chiều cùng lúc |
-|---|---|---|---|
-| Wi-Fi AP, `esp32_bridge`, lần đo đầu | 2 829 KB/s | 3 278 KB/s | 3 594 KB/s tổng |
-| Đo lại, không tải SPI | 4 105-4 389 KB/s | 4 129-4 229 KB/s | 4 280-4 528 KB/s tổng |
-| Đo lại, SPI 40 MHz chạy liên tục | 4 340 KB/s | 3 636 KB/s | 3 992 KB/s tổng |
-
-Lần đo đầu ping trung bình 2,7 ms, tối đa 10,6 ms, RSSI -24 dBm. Lần đo lại không tải ping 2,4 ms, tối đa 8,9 ms, có tải 3,6 ms, tối đa 17,2 ms, RSSI -38 dBm. Kênh 1, băng thông 40 MHz. Hai lần đo cách nhau một ngày nên chênh lệch giữa chúng chưa rõ nguyên nhân; so sánh có tải và không tải thì cùng firmware, cùng buổi. Tải SPI làm hai chiều cùng lúc giảm khoảng 9% và chiều về giảm khoảng 13%. `--sim emu` dùng số có tải. Đây là SPI quay liên tục, chưa phải ESP32 chép packet thật. Số vẫn thấp hơn mức khoảng 60 Mbit/s Espressif công bố, vì mức đó đo trong buồng chắn với router.
-
-**Trần fps của đường truyền**, từ lịch của `--sim emu`, một lượt mã hoá, tính cả overhead 9% và chờ RTT sau mỗi burst 32 message:
+**Trần fps của đường truyền**, từ lịch của `--sim emu`, một lượt mã hoá, tính cả overhead 9% và chờ 1 ms USB sau mỗi burst 32 message:
 
 | `--link` | JPEG 16 KB | JPEG 29 KB | JPEG 39 KB | Raw RGB 256×256 (192 KB) |
 |---|---|---|---|---|
-| `spi40` | 49 fps | 32 fps | 23 fps | 4,9 fps |
+| `fx2` | 166 fps | 106 fps | 75 fps | 16 fps |
 | `spi30` | 122 fps | 75 fps | 54 fps | 11 fps |
 | `uart12m` | 47 fps | 27 fps | 20 fps | 4,2 fps |
-| `uart2m` | 10 fps | 5,7 fps | 4,2 fps | 0,9 fps |
 
-Khung 29 KB trên `spi40` tốn 31,4 ms, trong đó riêng SPI chỉ 7,0 ms. Phần còn lại là băng thông Wi-Fi, khoảng 16 ms, và chờ RTT sau 4 burst, khoảng 14 ms. `--paced` bỏ được phần chờ RTT, còn băng thông chỉ giảm khi gửi ít byte hơn:
-
-| `spi40` | JPEG 16 KB | JPEG 19 KB | JPEG 29 KB |
-|---|---|---|---|
-| Bình thường | 49 fps | 46 fps | 32 fps |
-| `--paced` | 82 fps | 72 fps | 52 fps |
-
-Bảng này thay ước tính cũ chỉ tính băng thông, vốn cao gần gấp đôi với burst nhỏ. Kích thước JPEG phụ thuộc nội dung: clip thử có chi tiết và nhiễu cho 29 KB ở 640×480 q50, 19 KB ở q25. `--fpga-decrypt` gấp đôi thời gian trên đường truyền. Nếu tổng hai chiều vượt khoảng 8 MB/s thì SPI 40 MHz mới thành nút thắt, lúc đó mới cần xét 80 MHz.
-
-**Chạy thật bằng `--sim emu`, JPEG 640×480 q50 (29 KB).** Nén, truyền và giải mã chạy trên ba luồng, nên fps do bước chậm nhất quyết định:
-
-| Cấu hình | Không window, không giới hạn nguồn | Có window, video 30 fps, đệm 15 khung |
-|---|---|---|
-| `spi30` | 54,9 fps | Theo kịp, 0 khung bỏ |
-| `spi40 --paced` | 47,1 fps | Theo kịp, 0 khung bỏ |
-| `spi40` | 28,3 fps | 28,0 fps, trễ tăng dần rồi bỏ khung |
-| `uart12m` | 24,8 fps | 24,7 fps, có bỏ khung |
-| `uart2m` | 5,6 fps | 5,6 fps, bỏ phần lớn khung |
-| `spi40 --fpga-decrypt` | 13,9 fps | 14,7 fps, có bỏ khung |
-| `spi40 --paced --fpga-decrypt` | 22,6 fps | 21,9 fps, có bỏ khung |
-
-Khi link theo kịp, khung phải đi sau khung trái đúng phần đệm, khoảng 0,5 giây với 15 khung. Khi link chậm hơn camera, hàng đợi đầy ở 2N khung và khung cũ nhất bị bỏ, nên trễ tăng tới khoảng 2N ÷ fps, chẳng hạn gần 5 giây trên `uart2m`.
-
-Webcam thật 640×480 q50 cho khoảng 16 KB mỗi khung, nhẹ hơn clip thử. Qua `spi40 --paced --sim emu`, window chạy 240 khung ở 30 fps, không bỏ khung. Theo lịch, JPEG 16 KB đạt 49 fps trên `spi40` và 47 fps trên `uart12m`, nên JPEG đã đủ cho ba link nhanh. H.264 giảm còn 0,6 KB mỗi khung trên cảnh ít chuyển động. Từ 03/11/2026 H.264 là mặc định: khung giữa của window hiện 24 KB ciphertext gần nhất, còn sự phụ thuộc giữa các khung được xử lý bằng intra refresh và khung IDR sau khung lỗi tag. Xem mục H.264 dưới đây.
-
-`spi30` dừng ở 55 fps thay vì 75 fps vì mỗi khung còn tốn khoảng 10 ms giải mã trên PC và tranh GIL với các luồng khác. Hàng `--fpga-decrypt` có window và `uart12m` đo trước khi cập nhật số Wi-Fi có tải. Dòng `Giả lập` trong tổng kết báo số burst trễ hơn lịch, tức lần chạy đó bị CPU giới hạn.
-
-Từ PC, ESP32-S3 không phải đường nhanh nhất. Ảnh RGB 256×256 qua `spi30` khoảng 0,09 s, `spi40` khoảng 0,19 s, `uart12m` khoảng 0,24 s. Giá trị của `spi40` là không dây.
-
+- **Ảnh RGB 256×256**, chỉ tính đoạn tới FPGA: `fx2` khoảng 36 ms, `spi30` khoảng 62 ms, `uart12m` khoảng 214 ms.
+- **`--fpga-decrypt`** gấp đôi thời gian trên đường truyền.
+- **Camera:** nén, truyền và giải mã chạy trên ba luồng, nên fps do bước chậm nhất quyết định. Ở 640×480 H.264, mọi link nhanh đều theo kịp 30 fps của webcam.
 
 ## H.264 mặc định cho camera (03/11/2026)
 

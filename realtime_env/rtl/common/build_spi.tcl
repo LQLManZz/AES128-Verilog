@@ -1,5 +1,5 @@
 # Merges both SPI bitstreams into the open AES-GCM-Libero project and builds each one
-# through Verify Timing. The same bitstream serves the ESP32-S3 (40 MHz) and the FT232H (30 MHz).
+# through Verify Timing. The FT232H of spi30 clocks it at 30 MHz.
 #   set REPO C:/path/to/AES_Verilog; source $REPO/realtime_env/rtl/common/build_spi.tcl
 
 set rtl $REPO/realtime_env/rtl

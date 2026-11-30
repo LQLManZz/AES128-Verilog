@@ -17,7 +17,7 @@ DEFAULTS = {"size": "640x480", "quality": "70", "fps": "0"}
 PROMPTS = {
     "header": "AES-GCM | {link} | {port}",
     "pick": "> ",
-    "link": "Đường truyền [1 UART 12M, 2 UART 2M, 3 SPI 40 ESP32, 4 SPI 30 FT232H] (1): ",
+    "link": "Đường truyền [1 UART 12M, 2 USB FX2LP, 3 SPI 30 FT232H] (1): ",
     "run_on": "Chạy trên [1 FPGA, 2 Sim] (1): ",
     "run_on_advanced": "Chạy trên [1 FPGA, 2 Sim, 3 Giả lập emu{rtl}] (1): ",
     "size": "Độ phân giải WxH ({def}): ",
@@ -27,7 +27,6 @@ PROMPTS = {
     "codec": "Codec [1 H.264, 2 JPEG] (1): ",
     "source": "Video thay camera (trống = camera): ",
     "tamper": "Lật bit mỗi N khung (0 = tắt): ",
-    "paced": "ESP32 tự điều phối burst? y/N: ",
     "image": "Ảnh/thư mục: ",
     "image_size": "Kích thước WxH (gốc): ",
     "raw": "File/Raw hex: ",
@@ -43,7 +42,7 @@ PROMPTS = {
 MODES = (("camera", "Camera"), ("image", "Img"), ("raw", "Raw text"), ("showcase", "Showcase"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
 EXIT_LABEL = "Exit"
-LINK_ORDER = ("uart12m", "uart2m", "spi40", "spi30")
+LINK_ORDER = ("uart12m", "fx2", "spi30")
 SIM_ORDER = ("", "model", "emu", "rtl")
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _SIZE = re.compile(r"^\d{1,5}x\d{1,5}$", re.IGNORECASE)
@@ -132,7 +131,7 @@ def header(session: Session) -> str:
     if preset.transport == "uart":
         where = f"{session.port} (kênh D)" if session.found else (session.port or "chưa thấy kit")
     else:
-        where = "192.168.4.1" if preset.transport == "esp" else "FT232H"
+        where = "FX2LP" if preset.transport == "fx2" else "FT232H"
     return PROMPTS["header"].format(link=preset.label, port=where) + (" | --mono" if session.mono else "")
 
 
@@ -165,8 +164,6 @@ def link_arguments(ask: Ask, session: Session, sim: str) -> List[str]:
                                      lambda a: None if re.match(r"^(com\d+|/dev/\S+)$", a, re.IGNORECASE)
                                      else "Nhập dạng COMx, ví dụ COM12").upper().replace("/DEV/", "/dev/")
         arguments += ["-p", session.port]
-    if preset.transport == "esp" and sim in ("", "emu") and session.advanced and ask_yes(ask, PROMPTS["paced"]):
-        arguments.append("--paced")
     return arguments
 
 
@@ -260,7 +257,7 @@ def run_menu(ask: Ask, execute: Callable[[List[str]], int], advanced: bool = Fal
     try:
         if advanced:
             print("Chế độ mở rộng: mọi đường truyền, chế độ chạy và tuỳ chọn")
-            session.link = LINK_ORDER[ask_number(ask, PROMPTS["link"], 4) - 1]
+            session.link = LINK_ORDER[ask_number(ask, PROMPTS["link"], len(LINK_ORDER)) - 1]
         if LINKS[session.link].transport == "uart":
             session.port = find_port()
             session.found = session.port is not None
