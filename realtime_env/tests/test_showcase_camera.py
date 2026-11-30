@@ -166,3 +166,26 @@ def test_attack_verdicts_go_to_the_run_log(video, tmp_path):
     text = next(tmp_path.glob("*.log")).read_text(encoding="utf-8")
     assert "Lật 1 bit: TAG FAIL (IP từ chối)" in text and "Khung giả: TAG FAIL (IP từ chối)" in text
     assert "Phát lại khung cũ: BỊ CHẶN (tag đúng, bộ đếm cũ)" in text and "đã dùng, bỏ khung" in text
+
+
+def test_attacks_from_the_relay_machine_are_blocked(video):
+    from host.showcase import relay
+    server = relay.RelayServer(relay.Relay(lambda line: None, clock=lambda: 0.0), "127.0.0.1", 0)
+    wire = relay.RelayWire("127.0.0.1", server.port)
+    counters = metrics.Counters()
+    scene = scene_camera.CameraScene(str(video), 0, SIZE, links.ModelChannel(), counters, codec="jpeg", wire=wire)
+    scene.start()
+    try:
+        scene.on_key("e")
+        wait_until(lambda: scene.stats.frames >= 2)
+        for attack, kind in (("flip", "net_modified"), ("drop", "net_dropped"), ("inject", "net_forged"),
+                             ("replay", "net_replay")):
+            server.relay.request(attack, "camera")
+            wait_until(lambda: counters.blocked.get(kind, 0) >= 1)
+        assert set(counters.blocked) == {"net_modified", "net_dropped", "net_forged", "net_replay"}
+        assert counters.matched == counters.checked > 0 and counters.duplicate_ivs == 0
+        wait_until(lambda: scene.stats.frames >= scene.stats.failed + 4)  # Genuine frames still show after the attacks
+    finally:
+        scene.stop()
+        wire.close()
+        server.close()

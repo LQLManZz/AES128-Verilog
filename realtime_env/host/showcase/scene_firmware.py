@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 from .. import links, run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, load_font
-from . import attacker, frame, metrics, nonce
+from . import attacker, frame, metrics, nonce, relay
 from .shell import SCENE_HEIGHT, WIDTH
 
 MODEL = 1
@@ -49,10 +49,11 @@ class FirmwareScene:
     title = "Cập nhật firmware"
 
     def __init__(self, channel, counters: metrics.Counters, image_bytes: int = 256 * 1024,
-                 key: Optional[bytes] = None):
+                 key: Optional[bytes] = None, wire=None):
         if image_bytes < 1:
             raise ValueError(f"The image needs at least 1 byte, got {image_bytes}")
         self._channel, self._counters, self._image_bytes = channel, counters, image_bytes
+        self._net = wire or relay.LocalWire()
         self._key = key or os.urandom(16)
         self._origin = "[kit]" if isinstance(channel, links.HardwareChannel) else "[giả lập]"
         self._vendor_counter = nonce.Counter()  # Only rises: no IV repeats under this key
@@ -113,8 +114,38 @@ class FirmwareScene:
         return refused
 
     def _install(self, package: List[frame.Sealed], forged: Collection[int] = ()) -> Tuple[str, bool]:
+        """Sends the package through the server in the middle, then installs what arrives."""
+        arrived, lost = relay.deliver(self._net, "firmware", package, 16)
+        if all(group == 0 and origin is None for group, origin, _ in arrived) and not lost:
+            return self._install_here(package, forged)  # Arrived as sent
+        mine = {package[k].to_bytes() for k in forged}
+        first = [(origin, sealed) for group, origin, sealed in arrived if group == 0]
+        delivered = [sealed for _, sealed in first]
+        changed = {k for k, (origin, sealed) in enumerate(first) if origin is not None or sealed.to_bytes() in mine}
+        message, ok = self._install_here(delivered, changed)
+        if not ok and (lost or any(origin is not None for origin, _ in first)):
+            kind = "net_dropped" if lost else "net_modified"
+            self._counters.block(kind)
+            run_log.event("attack", f"{kind}: gói firmware {'mất ' + str(lost) + ' chunk' if lost else 'bị sửa'} "
+                                    f"trên đường; {message}")
+        shown = self._progress, self._sent, self._wire  # The screen keeps the real package, not the attacker's
+        for group in sorted({group for group, _, _ in arrived if group > 0}):
+            extra = [sealed for g, _, sealed in arrived if g == group]
+            extra_message, extra_ok = self._install_here(extra, range(len(extra)))
+            if extra_ok:
+                run_log.event("attack", f"CẢNH BÁO: gói thêm từ mạng được cài: {extra_message}")
+            else:
+                kind = "net_forged" if self._refused_by_ip else "net_replay"
+                self._counters.block(kind)
+                run_log.event("attack", f"{kind}: gói firmware thêm từ mạng, {extra_message}")
+            message, ok = f"{message}; gói thêm từ mạng: {extra_message}", ok or extra_ok
+        self._progress, self._sent, self._wire = shown
+        return message, ok
+
+    def _install_here(self, package: List[frame.Sealed], forged: Collection[int] = ()) -> Tuple[str, bool]:
         kept = version_text(self.installed)
         refused = self._open(package, forged)
+        self._refused_by_ip = refused is not None
         if refused is not None:
             return f"IP từ chối chunk {refused}: giữ {kept}", False
         infos = [frame.FirmwareInfo.unpack(sealed.extra_aad) for sealed in package]

@@ -45,6 +45,8 @@ KIND_NAMES = {
     "sd_stolen": "Trộm thẻ nhớ (chỉ thấy nhiễu)", "sd_modified": "Sửa đoạn ghi", "sd_deleted": "Xóa đoạn ghi",
     "sd_reordered": "Đổi chỗ đoạn ghi", "sd_fake": "Đoạn ghi giả",
     "voice_flip": "Lật bit khung thoại", "voice_replay": "Phát lại khung thoại", "voice_fake": "Khung thoại giả",
+    "net_modified": "Sửa trên mạng (máy giữa)", "net_replay": "Phát lại từ mạng (máy giữa)",
+    "net_forged": "Gói giả từ mạng (máy giữa)", "net_dropped": "Chặn gói trên mạng (máy giữa)",
 }
 
 _PAD = 24

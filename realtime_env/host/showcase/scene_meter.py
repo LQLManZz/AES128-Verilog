@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw
 
 from .. import run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, load_font
-from . import attacker, frame, metrics, nonce
+from . import attacker, frame, metrics, nonce, relay
 from .shell import SCENE_HEIGHT, WIDTH
 
 TICK_S = 1.0
@@ -46,8 +46,12 @@ class MeterScene:
     key = "2"
     title = "Công tơ điện"
 
-    def __init__(self, channel, counters: metrics.Counters, clock=time.monotonic, key: Optional[bytes] = None):
+    def __init__(self, channel, counters: metrics.Counters, clock=time.monotonic, key: Optional[bytes] = None,
+                 wire=None):
         self._channel, self._counters, self._clock = channel, counters, clock
+        self._net = wire or relay.LocalWire()
+        self._refused_by = ""  # Why _receive said None: "ip" or "counter"
+        self._lost_down = False  # The last command never reached the meter
         self._key = key or os.urandom(16)
         self._meter_counter, self._head_counter = nonce.Counter(), nonce.Counter()
         self._meter_window, self._head_window = nonce.ReplayWindow(), nonce.ReplayWindow()  # Each side's replay check
@@ -89,13 +93,27 @@ class MeterScene:
         tampered, self._tamper_next = self._tamper_next, False
         if tampered:
             sealed = dataclasses.replace(sealed, ciphertext=attacker.flip_bit(sealed.ciphertext))
+        arrived, lost = relay.deliver(self._net, "meter-up", [sealed])
+        for group, origin, extra in arrived:
+            if group > 0:
+                self._headend_extra(extra)
+        first = [(origin, item) for group, origin, item in arrived if group == 0]
+        if lost or not first:
+            self._counters.block("net_dropped")
+            self._wire_line("MTR", sealed, "mất trên đường", True)
+            self._notice = "Head-end không nhận được chỉ số: mất gói, bộ đếm sẽ nhảy"
+            run_log.event("attack", f"net_dropped: chỉ số #{header.counter} mất trên đường")
+            self._image = None
+            return self._notice
+        origin, sealed = first[0]
+        tampered = tampered or origin is not None
         plain = frame.open_soft(self._key, sealed)
         # A reading the attacker changed is no check of the IP against the library
         self._counters.add_messages(ip=1, checked=int(not tampered), matched=int(not tampered and plain is not None))
         self._image = None
         what = f"chỉ số #{header.counter} IV {header.iv.hex()}"
         if plain is None:
-            self._counters.block("tamper_reading")
+            self._counters.block("net_modified" if origin is not None else "tamper_reading")
             self._wire_line("MTR", sealed, "bị sửa", True)
             self._notice = "Head-end từ chối: chỉ số bị sửa"
             run_log.event("meter", f"{what}: head-end từ chối ({'bị sửa' if tampered else 'tag sai'})")
@@ -109,6 +127,21 @@ class MeterScene:
         run_log.event("meter", f"{what}: head-end nhận {_vn(milli / 1000)} kWh")
         return f"Head-end nhận {milli / 1000:.2f} kWh"
 
+    def _headend_extra(self, sealed: frame.Sealed) -> None:
+        """A reading the relay added: the head-end checks the counter, then the tag."""
+        what = f"chỉ số thêm từ mạng #{sealed.header.counter}"
+        if not self._head_window.check(sealed.header.device, sealed.header.counter):
+            kind, why = "net_replay", "bộ đếm đã dùng"
+        elif frame.open_soft(self._key, sealed) is None:
+            kind, why = "net_forged", "tag sai"
+        else:  # Genuine and newer than anything received: a late delivery, not an attack
+            self._head_window.commit(sealed.header.device, sealed.header.counter)
+            run_log.event("meter", f"{what}: chỉ số thật đến muộn, head-end nhận")
+            return
+        self._counters.block(kind)
+        self._wire_line("NET", sealed, why, True)
+        run_log.event("attack", f"{kind}: {what}, head-end từ chối ({why})")
+
     # The head-end seals a command, the IP of the meter verifies it
 
     def _receive(self, sealed: frame.Sealed, genuine: bool = True) -> Optional[int]:
@@ -116,11 +149,13 @@ class MeterScene:
         `genuine`: the head-end sealed it with the standard library, so the IP's verdict checks the two agree."""
         plain = frame.open_ip(self._channel, self._key, sealed)
         self._counters.add_messages(ip=1, checked=int(genuine), matched=int(genuine and plain is not None))
+        self._refused_by = "ip"
         if plain is None:
             return None
         code, _ = struct.unpack(">BI", plain)
         header = sealed.header
         if not self._meter_window.check(header.device, header.counter):
+            self._refused_by = "counter"
             return None
         self._meter_window.commit(header.device, header.counter)  # Only after the tag was good
         return code
@@ -131,10 +166,15 @@ class MeterScene:
         sealed = frame.seal_soft(self._key, header, payload)
         if code == CUT:
             self._captured = sealed
-        received = self._receive(sealed)
+        received = self._through_network(sealed)
         self._image = None
         name = "CẮT" if code == CUT else "ĐÓNG"
         what = f"lệnh {name} #{header.counter} IV {header.iv.hex()}"
+        if self._lost_down:
+            self._wire_line("HES", sealed, name, True)
+            self._notice = "Lệnh mất trên đường: công tơ không nhận được"
+            run_log.event("meter", f"{what}: mất trên đường, IP không thấy")
+            return self._notice
         if received not in (CUT, RESTORE):
             self._wire_line("HES", sealed, name, True)
             self._notice = "IP từ chối lệnh giả"
@@ -145,6 +185,31 @@ class MeterScene:
         self._notice = "Đã đóng điện" if self.power_on else "Đã cắt điện"
         run_log.event("meter", f"{what}: IP xác thực, công tơ thực hiện")
         return self._notice
+
+    def _through_network(self, sealed: frame.Sealed) -> Optional[int]:
+        """Sends a command down through the middle; the meter acts only on what its IP and counter accept."""
+        arrived, lost = relay.deliver(self._net, "meter-down", [sealed])
+        self._lost_down = bool(lost)
+        received = None
+        for group, origin, item in arrived:
+            code = self._receive(item, genuine=origin is None)
+            if group == 0:
+                received = code
+                if code is None and origin is not None:
+                    self._counters.block("net_modified")
+                    run_log.event("attack", f"net_modified: lệnh #{item.header.counter} bị sửa trên đường, IP từ chối")
+            elif code is None:
+                kind = "net_replay" if self._refused_by == "counter" else "net_forged"
+                self._counters.block(kind)
+                self._wire_line("NET", item, "lệnh thêm từ mạng", True)
+                run_log.event("attack", f"{kind}: lệnh thêm từ mạng #{item.header.counter}, công tơ bỏ")
+            else:
+                self.power_on = code == RESTORE
+                run_log.event("attack", f"CẢNH BÁO: lệnh thêm từ mạng #{item.header.counter} được thực hiện")
+        if lost:
+            self._counters.block("net_dropped")
+            run_log.event("attack", f"net_dropped: lệnh #{sealed.header.counter} mất trên đường")
+        return received
 
     def _forge(self) -> str:
         """A CUT made up without the key. The IP refuses the tag before the meter looks at the counter, so the

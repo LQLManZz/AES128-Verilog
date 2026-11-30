@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 
 from .. import links, run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, _WARN, load_font
-from . import attacker, frame, metrics, nonce
+from . import attacker, frame, metrics, nonce, relay
 from .shell import SCENE_HEIGHT, WIDTH
 
 RATE = 8000
@@ -111,8 +111,9 @@ class CallScene:
     title = "Cuộc gọi"
 
     def __init__(self, channel, counters: metrics.Counters, audio: Optional[np.ndarray] = None,
-                 key: Optional[bytes] = None, speaker: bool = True):
+                 key: Optional[bytes] = None, speaker: bool = True, wire=None):
         self._channel, self._counters = channel, counters
+        self._net = wire or relay.LocalWire()
         self._audio = synthetic_voice() if audio is None else audio
         self._audio_name = "giọng tổng hợp" if audio is None else "file WAV"
         self._key = key or os.urandom(16)
@@ -255,37 +256,52 @@ class CallScene:
         self._history.extend(genuine)
 
         result = BatchResult(sent=len(genuine))
-        fresh = [(None, s) for s in wire] + [(kind, s) for kind, s in extra]
-        to_ip = []
-        for kind, sealed in fresh:
-            if self._window.check(sealed.header.device, sealed.header.counter):
-                to_ip.append((kind, sealed))
+        flipped = {wire[i].to_bytes() for i in tampered}
+        arrived, lost = relay.deliver(self._net, "call", wire)  # The server in the middle: here or on the network
+        fresh = []  # (kind, sealed, in_call): in_call frames belong to the call's own sequence
+        for _, origin, sealed in arrived:
+            if origin is None:
+                fresh.append(("voice_flip" if sealed.to_bytes() in flipped else None, sealed, True))
+            else:
+                fresh.append(("net_modified" if origin == relay.MODIFIED else "net_added", sealed,
+                              origin == relay.MODIFIED))
+        fresh += [(kind, sealed, False) for kind, sealed in extra]
+        to_ip, admitted = [], set()  # admitted: counters already let through in this batch
+        for kind, sealed, in_call in fresh:
+            name = (sealed.header.device, sealed.header.counter)
+            if name not in admitted and self._window.check(*name):
+                admitted.add(name)
+                to_ip.append((kind, sealed, in_call))
             else:  # The counter refuses it before the IP sees it
                 result.blocked += 1
-                self._block(kind, sealed, "bộ đếm đã dùng")
+                self._block("net_replay" if kind == "net_added" else kind, sealed, "bộ đếm đã dùng")
         link_started = time.perf_counter()
-        plains = frame.open_ip_many(self._channel, self._key, [sealed for _, sealed in to_ip])
+        plains = frame.open_ip_many(self._channel, self._key, [sealed for _, sealed, _ in to_ip])
         result.link_ms = (time.perf_counter() - link_started) * 1e3
-        self._counters.add_messages(ip=len(to_ip), checked=len(genuine) - len(tampered),  # Genuine come first
-                                    matched=sum(plain is not None for i, ((kind, _), plain) in enumerate(zip(to_ip, plains))
-                                                if kind is None and i not in tampered))
+        genuine_plains = [plain for (kind, _, _), plain in zip(to_ip, plains) if kind is None]
+        self._counters.add_messages(ip=len(to_ip), checked=len(genuine_plains),
+                                    matched=sum(plain is not None for plain in genuine_plains))
         heard = []
-        for index, ((kind, sealed), plain) in enumerate(zip(to_ip, plains)):
-            if kind is None:
+        for (kind, sealed, in_call), plain in zip(to_ip, plains):
+            if kind is None or in_call or kind == "voice_flip":
                 if plain is None:
                     result.muted += 1
                     heard.append(None)
-                    if index in tampered:
-                        self._block("voice_flip", sealed, "IP: TAG FAIL, khung câm")
+                    self._block(kind, sealed, "IP: TAG FAIL, khung câm")
                 else:
                     self._window.commit(sealed.header.device, sealed.header.counter)
                     result.heard += 1
                     heard.append(mulaw_decode(plain))
             elif plain is None:
                 result.blocked += 1
-                self._block(kind, sealed, "IP: TAG FAIL")
+                self._block("net_forged" if kind == "net_added" else kind, sealed, "IP: TAG FAIL")
             else:
                 run_log.event("attack", f"{kind}: CẢNH BÁO, IP chấp nhận gói của kẻ tấn công")
+        if lost:  # The receiver sees the counter jump: those frames are silence
+            result.muted += lost
+            heard += [None] * lost
+            self._counters.block("net_dropped")
+            run_log.event("attack", f"net_dropped: mất {lost} khung trên đường, bộ đếm nhảy, phát im lặng")
         result.latency_ms = (time.perf_counter() - started) * 1e3
         self._publish(pcms, wire, heard, result)
         return result

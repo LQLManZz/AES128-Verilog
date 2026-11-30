@@ -7,6 +7,7 @@ each is blocked by the tag or by the replay check, and counted.
 
 import dataclasses
 import os
+import struct
 import time
 import types
 from typing import List, Optional, Tuple
@@ -18,7 +19,7 @@ from PIL import Image, ImageDraw
 from .. import camera, framing, gcm_model, links, run_log
 from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _GAP, _HEADER_HEIGHT, _METRIC_HEIGHT, _MUTED,
                            _PANEL_HEIGHT, _TEXT, FrameResult, View, load_font)
-from . import attacker, frame, metrics, nonce
+from . import attacker, frame, metrics, nonce, relay
 
 STRIP_HEIGHT = 40
 _TEXT_PERIOD_S = 0.25  # As the camera window: text is the slow part to draw
@@ -28,7 +29,34 @@ _LABELS = ("Camera trong nhà", "Đám mây, kẻ nghe lén thấy", "App chủ 
 FLIP, REPLAY, INJECT = "Lật 1 bit", "Phát lại khung cũ", "Khung giả"
 _ATTACKS = {"f": ("flip", "Đã gửi: lật 1 bit"), "r": ("replay", "Đã gửi: phát lại khung cũ"),
             "i": ("inject", "Đã gửi: khung giả")}
-_KIND_OF = {FLIP: "flip", REPLAY: "replay", INJECT: "inject"}  # FrameResult.reason -> counter
+NET_MODIFIED, NET_DROPPED, NET_ADDED = "Bị sửa trên mạng", "Mất chunk trên mạng", "Gói lạ từ mạng"
+_KIND_OF = {FLIP: "flip", REPLAY: "replay", INJECT: "inject",  # FrameResult.reason -> counter
+            NET_MODIFIED: "net_modified", NET_DROPPED: "net_dropped"}
+_SENT_KEPT = 600  # Frames remembered by counter, so a frame the relay replays finds its own picture
+_CHUNK_HEAD = 0x31  # First byte of a camera chunk on the relay; device and counter sit where frame.Header has them
+
+
+def chunk_records(item: camera.Encrypted) -> List[bytes]:
+    """One relay record per chunk: marker, IV (device + counter), ciphertext and AAD lengths, AAD, ciphertext, tag."""
+    return [bytes([_CHUNK_HEAD]) + message.iv + struct.pack(">HB", len(reply.data), len(message.aad))
+            + message.aad + reply.data + reply.tag for message, reply in zip(item.messages, item.replies)]
+
+
+def parse_chunk(record: bytes) -> Optional[Tuple[bytes, bytes, bytes, bytes]]:
+    """(IV, AAD, ciphertext, tag) of one record, or None when it does not even parse (the app drops it unread)."""
+    if len(record) < 32 or record[0] != _CHUNK_HEAD:
+        return None
+    size, aad_size = struct.unpack(">HB", record[13:16])
+    if len(record) != 16 + aad_size + size + 16:
+        return None
+    return record[1:13], record[16:16 + aad_size], record[16 + aad_size:-16], record[-16:]
+
+
+def rebuild(item: camera.Encrypted, chunks: List[Tuple[bytes, bytes, bytes, bytes]], attack: str) -> camera.Encrypted:
+    """The frame as the app received it: chunk k of `item` carries what arrived in its place."""
+    messages = [dataclasses.replace(message, iv=iv, aad=aad) for message, (iv, aad, _, _) in zip(item.messages, chunks)]
+    replies = [framing.Reply(data, tag) for _, _, data, tag in chunks]
+    return dataclasses.replace(item, messages=messages, replies=replies, attack=attack, chunks=None)
 
 
 class CameraScene:
@@ -37,8 +65,10 @@ class CameraScene:
 
     def __init__(self, source: Optional[str], camera_index: int, size: Tuple[int, int], channel,
                  counters: metrics.Counters, codec: str = "h264", replay_after_s: float = 5.0,
-                 key: Optional[bytes] = None):
+                 key: Optional[bytes] = None, wire=None):
         self._source_path, self._camera_index, self._size = source, camera_index, size
+        self._net = wire or relay.LocalWire()
+        self._sent: dict = {}  # Counter of a frame's first chunk -> the frame, for frames the relay sends back
         self._channel, self._counters, self._codec = channel, counters, codec
         self._replay_after_s = replay_after_s
         self._key = key or os.urandom(16)
@@ -124,7 +154,11 @@ class CameraScene:
 
     def _publish(self, result: FrameResult) -> None:
         """Counts an attack only when its frame was really refused."""
-        if result.plain is None and result.reason in _KIND_OF:
+        if result.plain is None and result.reason == NET_ADDED:  # Only the outcome tells replay from forgery
+            self._counters.block("net_replay" if result.refused_by_counter else "net_forged")
+            run_log.event("attack", f"camera khung {result.number}, gói lạ từ mạng: "
+                                    + ("BỊ CHẶN (bộ đếm cũ)" if result.refused_by_counter else "TAG FAIL (IP từ chối)"))
+        elif result.plain is None and result.reason in _KIND_OF:
             self._counters.block(_KIND_OF[result.reason])
             verdict = "BỊ CHẶN (tag đúng, bộ đếm cũ)" if result.refused_by_counter else "TAG FAIL (IP từ chối)"
             run_log.event("attack", f"camera khung {result.number}, {result.reason}: {verdict}")
@@ -134,6 +168,8 @@ class CameraScene:
         for message in encrypted.messages:
             self._counters.record_iv(message.iv)
         items = self._attack(encrypted)
+        if self._net.remote:
+            items = [arrived for item in items for arrived in self._via_relay(item)]
         # The IP encrypted the frame and decrypts each item; the library checks every tag of the encryption
         matched = sum(gcm_model.run_message(encrypted.key, message.iv, message.aad, message.data)[1] == reply.tag
                       for message, reply in zip(encrypted.messages, encrypted.replies))
@@ -163,12 +199,46 @@ class CameraScene:
             return [dataclasses.replace(encrypted, replies=forged, attack=INJECT), encrypted]
         return [encrypted]
 
+    def _via_relay(self, item: camera.Encrypted) -> List[camera.Encrypted]:
+        """The frame's chunks go to the relay machine and back; what returns is what the app gets."""
+        records = chunk_records(item)
+        counter = int.from_bytes(item.messages[0].iv[8:], "big")
+        self._sent[counter] = item
+        if len(self._sent) > _SENT_KEPT:
+            del self._sent[next(iter(self._sent))]
+        groups = self._net.carry("camera", records)
+        out = []
+        forwarded = groups[0] if groups else []
+        if forwarded == records:
+            out.append(item)
+        else:  # Each chunk goes back to its place by its IV; a missing one is left empty, so the IP refuses it
+            by_iv = {chunk[0]: chunk for chunk in map(parse_chunk, forwarded) if chunk is not None}
+            fits = {message.iv for message, reply in zip(item.messages, item.replies) if message.iv in by_iv
+                    and len(by_iv[message.iv][1]) == len(message.aad) and len(by_iv[message.iv][2]) == len(reply.data)}
+            chunks = [by_iv[message.iv] if message.iv in fits else
+                      (message.iv, message.aad, bytes(len(reply.data)), bytes(16))  # Missing or reshaped: unusable
+                      for message, reply in zip(item.messages, item.replies)]
+            lost = len(item.messages) - len(fits)
+            if lost:
+                run_log.event("attack", f"camera bộ đếm {counter}: mất {lost} chunk trên mạng, app điền rỗng")
+            out.append(rebuild(item, chunks, NET_DROPPED if lost else NET_MODIFIED))
+        for group in groups[1:]:
+            chunks = [parse_chunk(record) for record in group]
+            own = self._sent.get(int.from_bytes(chunks[0][0][8:], "big"), item) if chunks and chunks[0] else item
+            if (not chunks or None in chunks or len(chunks) != len(own.messages)
+                    or any(len(aad) != len(message.aad) or len(data) != len(reply.data)
+                           for (_, aad, data, _), message, reply in zip(chunks, own.messages, own.replies))):
+                run_log.event("attack", f"camera: gói lạ từ mạng không đọc được ({len(group)} bản ghi), app bỏ")
+                continue
+            out.append(rebuild(own, chunks, NET_ADDED))  # A replayed frame brings its own picture
+        return out
+
     def _accept(self, encrypted: camera.Encrypted) -> Optional[str]:
         """Runs only after the tag passed, so only a good frame moves the window on."""
         counter = int.from_bytes(encrypted.messages[0].iv[8:], "big")
         if not self._window.check(frame.CAMERA, counter):
             run_log.event("attack", f"camera IV {encrypted.messages[0].iv.hex()}: bộ đếm {counter} đã dùng, bỏ khung")
-            return REPLAY
+            return NET_ADDED if encrypted.attack == NET_ADDED else REPLAY
         self._window.commit(frame.CAMERA, counter)
         return None
 

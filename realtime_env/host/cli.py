@@ -30,7 +30,8 @@ LOG_DIR_ENV = "REALTIME_ENV_LOG_DIR"  # Tests point this at a temporary folder
 LOCKED_COMMANDS = ("selftest", "wifi-test", "sample")
 # Everything the plain menu can ask for. Any other option needs --advanced
 OPEN_OPTIONS = {"--link", "--sim", "--key", "--iv", "--aad", "-p", "--port", "--size", "--quality",
-                "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag", "--control-port"}
+                "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag", "--control-port",
+                "--relay", "--listen"}
 OPEN_SIMS = (None, "model")
 LOGGED_COMMANDS = ("raw", "image", "camera", "showcase", "selftest")
 
@@ -409,20 +410,22 @@ SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", 
                    ("4", "Lưu trữ an toàn", "P0"), ("5", "Cuộc gọi", "P0"))
 
 
-def build_showcase(args: argparse.Namespace, channel, control=None):
-    """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start()."""
+def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
+    """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start().
+
+    `wire`: the relay machine that traffic crossing the untrusted middle goes through (None: stays in this PC)."""
     from . import camera
     from .showcase import metrics, scene_call, scene_camera, scene_firmware, scene_meter, scene_storage, screens, shell  # OpenCV
 
     counters = metrics.Counters()  # One set for all scenes, which later tasks give to the scenes that count
     scenes = [shell.Placeholder(*scene) for scene in SHOWCASE_SCENES]
-    scenes[0] = scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters)
-    scenes[1] = scene_meter.MeterScene(channel, counters)
-    scenes[2] = scene_firmware.FirmwareScene(channel, counters)
+    scenes[0] = scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters, wire=wire)
+    scenes[1] = scene_meter.MeterScene(channel, counters, wire=wire)
+    scenes[2] = scene_firmware.FirmwareScene(channel, counters, wire=wire)
     scenes[3] = scene_storage.StorageScene(channel, counters, lambda: camera.open_source(
         args.source, args.camera_index, realtime=True, loop=True))
     audio = scene_call.load_wav(Path(args.audio)) if getattr(args, "audio", None) else None
-    scenes[4] = scene_call.CallScene(channel, counters, audio)
+    scenes[4] = scene_call.CallScene(channel, counters, audio, wire=wire)
     size = (shell.WIDTH, shell.SCENE_HEIGHT)
     source = "kit" if args.sim is None else "giả lập"
 
@@ -442,13 +445,28 @@ def showcase_mode(args: argparse.Namespace) -> int:
         raise ValueError("Showcase cần thời gian thực: dùng --sim emu hoặc model")
     channel = links.open_channel(args.link, args.sim, link_options(args), bytes(16))  # 16 B picks AES-128
     control = open_control(args.control_port)
+    wire = None
     try:
-        build_showcase(args, channel, control).run()
+        wire = open_relay(args.relay)
+        build_showcase(args, channel, control, wire).run()
     finally:
         channel.close()
         if control is not None:
             control.close()
+        if wire is not None:
+            wire.close()
     return 0
+
+
+def open_relay(address: Optional[str]):
+    """Level 2: the relay machine in the middle. Connects on the first batch, so a relay started late still works."""
+    if not address:
+        return None
+    from .showcase import relay
+    wire = relay.RelayWire(*relay.parse_address(address))
+    print(f"[+] Dữ liệu qua vùng giữa đi {wire.label}")
+    run_log.info("relay", wire.label)
+    return wire
 
 
 def open_control(port: int):
@@ -470,6 +488,32 @@ def open_control(port: int):
 def attack_mode(args: argparse.Namespace) -> int:
     from .showcase import control
     return control.attack_console(args.words, args.control_port)
+
+
+def relay_mode(args: argparse.Namespace) -> int:
+    """The machine in the middle: forwards the showcase's traffic and applies the attacks typed here."""
+    from .showcase import relay
+    host, port = relay.parse_address(args.listen)
+    log = run_log.start(log_dir(), "relay", "net")
+    print(f"[log] {log.path}")
+
+    def say(line: str) -> None:
+        print(line)
+        run_log.event("relay", line)
+
+    try:
+        server = relay.RelayServer(relay.Relay(say), host, port)
+    except OSError as error:
+        run_log.finish()
+        raise OSError(f"Không mở được cổng {host}:{port}: {error}") from error
+    run_log.info("relay", f"nghe ở {host}:{server.port}")
+    print(f"[+] Máy chuyển tiếp nghe ở {host}:{server.port}. Trên máy demo: showcase --relay <IP máy này>:{server.port}")
+    try:
+        return relay.relay_console(server)
+    finally:
+        server.close()
+        run_log.info("relay", f"đã chuyển {server.relay.forwarded} gói")
+        run_log.finish()
 
 
 def selftest_mode(args: argparse.Namespace) -> int:
@@ -578,11 +622,16 @@ def build_parser() -> argparse.ArgumentParser:
     showcase_cmd.add_argument("--audio", help="16-bit PCM WAV for the call scene (default: a synthetic voice)")
     showcase_cmd.add_argument("--control-port", type=int, default=47800,
                               help="127.0.0.1 port for remote attacks over SSH (default: 47800, 0: off)")
+    showcase_cmd.add_argument("--relay", metavar="HOST[:PORT]",
+                              help="Send traffic that crosses the middle through a relay machine (port 47900)")
 
     attack_cmd = commands.add_parser("attack", help="Send an attack to the running showcase (run it over SSH)")
     attack_cmd.add_argument("words", nargs="*", help="SCENE ACTION, e.g. camera flip; nothing: a prompt")
     attack_cmd.add_argument("--control-port", type=int, default=47800, help="The showcase's control port")
 
+    relay_cmd = commands.add_parser("relay", help="Be the machine in the middle for showcase --relay")
+    relay_cmd.add_argument("--listen", default="0.0.0.0:47900", metavar="HOST:PORT",
+                           help="Address to listen on (default: 0.0.0.0:47900)")
 
     selftest_cmd = commands.add_parser("selftest", help="NIST vectors through the link")
     add_link_options(selftest_cmd)
@@ -653,6 +702,8 @@ def dispatch(args: argparse.Namespace) -> int:
         return selftest_mode(args)
     if args.command == "attack":
         return attack_mode(args)
+    if args.command == "relay":
+        return relay_mode(args)
     if args.command == "wifi-test":
         return wifi_test_mode(args)
     image_io.make_sample(args.output, args.size)
