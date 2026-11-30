@@ -183,6 +183,7 @@ def test_attacks_from_the_relay_machine_are_blocked(video):
             server.relay.request(attack, "camera")
             wait_until(lambda: counters.blocked.get(kind, 0) >= 1)
         assert set(counters.blocked) == {"net_modified", "net_dropped", "net_forged", "net_replay"}
+        assert f"máy giữa {sum(counters.blocked.values())}" in scene._numbers()  # The strip shows them too
         assert counters.matched == counters.checked > 0 and counters.duplicate_ivs == 0
         wait_until(lambda: scene.stats.frames >= scene.stats.failed + 4)  # Genuine frames still show after the attacks
     finally:

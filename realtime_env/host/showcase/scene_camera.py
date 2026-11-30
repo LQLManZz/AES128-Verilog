@@ -89,6 +89,7 @@ class CameraScene:
         self._strip: Optional[np.ndarray] = None
         self._strip_text = ""
         self._strip_at = 0.0
+        self._net_blocked = 0  # Relay attacks on this scene's frames that were refused (the counters mix scenes)
 
     def start(self) -> None:
         self.encrypted = False
@@ -156,10 +157,13 @@ class CameraScene:
         """Counts an attack only when its frame was really refused."""
         if result.plain is None and result.reason == NET_ADDED:  # Only the outcome tells replay from forgery
             self._counters.block("net_replay" if result.refused_by_counter else "net_forged")
+            self._net_blocked += 1
             run_log.event("attack", f"camera khung {result.number}, gói lạ từ mạng: "
                                     + ("BỊ CHẶN (bộ đếm cũ)" if result.refused_by_counter else "TAG FAIL (IP từ chối)"))
         elif result.plain is None and result.reason in _KIND_OF:
             self._counters.block(_KIND_OF[result.reason])
+            if result.reason in (NET_MODIFIED, NET_DROPPED):
+                self._net_blocked += 1
             verdict = "BỊ CHẶN (tag đúng, bộ đếm cũ)" if result.refused_by_counter else "TAG FAIL (IP từ chối)"
             run_log.event("attack", f"camera khung {result.number}, {result.reason}: {verdict}")
         self._view.publish(result)
@@ -263,7 +267,8 @@ class CameraScene:
         return (f"Link {metrics.vn(link, 1)}% của 1,2 MB/s {origin}   "
                 f"Lõi IP {metrics.vn(core, 3)}% của 800 MB/s [thiết kế]   "
                 f"Chặn {origin}: lật bit {blocked.get('flip', 0)}, phát lại {blocked.get('replay', 0)}, "
-                f"khung giả {blocked.get('inject', 0)}   "
+                f"khung giả {blocked.get('inject', 0)}"
+                + (f", máy giữa {self._net_blocked}   " if self._net.remote else "   ") +
                 f"Tag khớp thư viện chuẩn {origin}: {self._counters.matched}/{self._counters.checked} message")
 
     def _metrics_strip(self, width: int) -> np.ndarray:
