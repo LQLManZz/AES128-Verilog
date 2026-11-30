@@ -126,10 +126,15 @@ class RelayWire:
                 connection.sendall(request)
                 return [_read_group(connection) for _ in range(_bounded(connection, _MAX_COUNT))]
             except Exception as error:
+                lost = self._connection is not None  # Else _connect failed and already said so
                 self._drop()  # The next batch reconnects; this one fails like a dead link
-                if isinstance(error, OSError):
+                if not isinstance(error, OSError):
+                    raise OSError(f"Máy chuyển tiếp trả dữ liệu hỏng: {error}") from error
+                if not lost:
                     raise
-                raise OSError(f"Máy chuyển tiếp trả dữ liệu hỏng: {error}") from error
+                where = f"{self._address[0]}:{self._address[1]}"
+                raise OSError(f"Mất kết nối tới máy chuyển tiếp {where}: {error}. "
+                              f"Mở lại relay rồi bấm số của cảnh") from error
 
     def _drop(self) -> None:
         if self._connection is not None:

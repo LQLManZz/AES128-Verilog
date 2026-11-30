@@ -95,6 +95,7 @@ class Shell:
 
     def _fail(self, error: Exception) -> None:
         self._error = f"[!] {preflight.explain(error, ' → ')}"
+        run_log.event("error", f"{self.scene.title}: {self._error}")  # The window shows it; the log keeps it
         self._stop()
         if self._on_error is not None:  # After stop(): no thread of the scene still uses the link
             try:

@@ -220,3 +220,13 @@ def test_relay_command_needs_no_advanced(monkeypatch, tmp_path):
     monkeypatch.setattr(relay, "relay_console", lambda server: 0)
     assert cli.main(["relay", "--listen", "127.0.0.1:0"]) == 0
     assert any(tmp_path.rglob("*relay*"))
+
+
+def test_a_relay_that_goes_away_mid_session_is_named_in_the_error(net):
+    _, wire, _ = net
+    wire.carry("call", [record(1)])
+    wire._connection.close()
+    with pytest.raises(OSError, match="Mất kết nối tới máy chuyển tiếp 127.0.0.1"):
+        wire.carry("call", [record(2)])
+    with pytest.raises(OSError, match="Không nối được máy chuyển tiếp"):
+        relay.RelayWire("127.0.0.1", 1, timeout=0.5).carry("call", [record(1)])
