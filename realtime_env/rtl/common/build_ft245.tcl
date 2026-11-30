@@ -17,10 +17,18 @@ foreach name {protocol_pkg packet_parser packet_builder byte_fifo ft245_sync_lin
     link_hdl $common/$name.sv
 }
 link_constraints $common/aes_ft245.sdc $common/aes_ft245.pdc
-link_constraints $common/aes_ft245_async.sdc $common/aes_ft245.pdc
+link_constraints $common/aes_ft245_async.sdc $common/aes_ft245_async.pdc
 build_design_hierarchy
 
 foreach key_bits {256 128} {
+    build_root aes${key_bits}_ft245_async_top::work $common/aes_ft245_async.sdc $common/aes_ft245_async.pdc
+}
+
+# Sync inputs change as early as 1 ns after CLKOUT, which reaches the fabric about 2.85 ns after its
+# pin: without hold repair the data inputs miss hold by up to 0.26 ns. Libero keeps tool settings
+# per Design Root, so the setting goes on after set_root and touches no other root.
+foreach key_bits {256 128} {
+    set_root -module aes${key_bits}_ft245_top::work
+    configure_tool -name {PLACEROUTE} -params {REPAIR_MIN_DELAY:true}
     build_root aes${key_bits}_ft245_top::work $common/aes_ft245.sdc $common/aes_ft245.pdc
-    build_root aes${key_bits}_ft245_async_top::work $common/aes_ft245_async.sdc $common/aes_ft245.pdc
 }

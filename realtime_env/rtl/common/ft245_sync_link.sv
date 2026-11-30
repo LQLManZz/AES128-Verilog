@@ -6,9 +6,11 @@
 //              and the engine all run on it, so there is one clock domain.
 //
 //              Reads take a byte on every CLKOUT edge while RXF# is low and the
-//              engine RX FIFO has room. Writes take two edges per byte (data and
-//              WR# change only while WR# is high), 30 MB/s, twice what
-//              aes_gcm_engine gives, and every output stays a plain register.
+//              engine RX FIFO has room. Writes take two edges per byte, 30 MB/s,
+//              twice what aes_gcm_engine gives. The data and its enable change only
+//              on an edge that leaves WR# high, so the FT232H samples them two
+//              clocks after they change: aes_ft245.sdc gives ft_data a two-cycle
+//              path, which the 60 MHz clock alone does not leave room for.
 //
 //              The bus is half duplex. Replies wait in the TX FIFO and go out in
 //              bursts: when WRITE_BURST bytes are queued or nothing can be read.
@@ -92,12 +94,16 @@ module ft245_sync_link #(
     logic can_read;
     logic burst_due;
     logic write_now;
+    logic pending;      // ft_data_out holds a byte the FT232H has not taken yet
 
     assign can_read  = !ft_rxf_n && !rx_almost_full;
     assign burst_due = !tx_empty && ((tx_count >= WRITE_BURST) || !can_read);
     // A byte moves on this edge: WR# was low and the FT232H had room
     assign write_now = (state == S_WRITE) && !ft_wr_n && !ft_txe_n;
-    assign tx_pop    = write_now;
+    // The next byte goes on the bus at an edge that leaves WR# high: when a write
+    // burst starts, when the FT232H takes the byte before, or when the bus is free
+    assign tx_pop    = !tx_empty && (((state == S_IDLE) && !(can_read && !burst_due)) || write_now ||
+                                     ((state == S_WRITE) && ft_wr_n && !pending));
 
     //-------------------------------------------------------------------------
     // SIWU#: send the short packet once the replies have stopped
@@ -116,7 +122,7 @@ module ft245_sync_link #(
             ft_siwu_n <= (pulse == 0);
             if (pulse != 0) pulse <= pulse - 1'b1;
 
-            if (write_now || tx_start || !tx_empty) begin
+            if (write_now || tx_start || !tx_empty || pending) begin
                 idle <= '0;
                 if (write_now) unsent <= 1'b1;
             end else if (idle != SIWU_IDLE_CLKS + 1) begin
@@ -136,7 +142,8 @@ module ft245_sync_link #(
     //            owners, so OE# and the FPGA drivers never overlap.
     //   S_RD_OE: OE# low one clock before the first RD#, as the datasheet asks.
     //   S_READ : RD# low while a byte can be taken.
-    //   S_WRITE: the FPGA drives the bus; WR# low every other clock.
+    //   S_WRITE: the FPGA drives the bus; WR# low every other clock, one clock
+    //            after the byte went on the bus.
     //-------------------------------------------------------------------------
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -146,6 +153,7 @@ module ft245_sync_link #(
             ft_oe_n     <= 1'b1;
             ft_data_oe  <= 1'b0;
             ft_data_out <= 8'h00;
+            pending     <= 1'b0;
             rx_data     <= 8'h00;
             rx_valid    <= 1'b0;
             tx_start_d  <= 1'b0;
@@ -153,6 +161,13 @@ module ft245_sync_link #(
         end else begin
             tx_start_d <= tx_start;
             tx_count   <= tx_count + (tx_start && !tx_full) - tx_pop;
+
+            if (tx_pop) begin
+                ft_data_out <= tx_head;
+                pending     <= 1'b1;
+            end else if (write_now) begin
+                pending     <= 1'b0;
+            end
 
             // The byte on the bus moves on this edge if RD# and RXF# are both low
             rx_data  <= ft_data_in;
@@ -164,10 +179,9 @@ module ft245_sync_link #(
                         state   <= S_RD_OE;
                         ft_oe_n <= 1'b0;
                     end else if (!tx_empty) begin
-                        state       <= S_WRITE;
-                        ft_data_oe  <= 1'b1;
-                        ft_data_out <= tx_head;
-                        ft_wr_n     <= 1'b0;
+                        // The byte goes on the bus with tx_pop; WR# follows a clock later
+                        state      <= S_WRITE;
+                        ft_data_oe <= 1'b1;
                     end
                 end
 
@@ -190,10 +204,9 @@ module ft245_sync_link #(
                     if (!ft_wr_n) begin
                         // Held until the FT232H takes it
                         if (!ft_txe_n) ft_wr_n <= 1'b1;
-                    end else if (!tx_empty) begin
-                        ft_data_out <= tx_head;
-                        ft_wr_n     <= 1'b0;
-                    end else begin
+                    end else if (pending) begin
+                        ft_wr_n <= 1'b0;
+                    end else if (tx_empty) begin
                         state      <= S_IDLE;
                         ft_data_oe <= 1'b0;
                     end

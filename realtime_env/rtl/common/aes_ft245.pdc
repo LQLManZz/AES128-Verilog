@@ -1,4 +1,4 @@
-# I/O constraints for aes{128,256}_ft245_top and aes{128,256}_ft245_async_top.
+# I/O constraints for aes{128,256}_ft245_top. aes_ft245_async.pdc is the same without CLKOUT.
 # PolarFire SoC Discovery Kit. The FT232H module sits on the Raspberry Pi header J10: Bank 1, 3.3 V
 # (J45 closed 1-2, the default), the same header pins the FX2LP used, so the cable can stay.
 # Check against the kit schematic before wiring: see realtime_env/docs/ft232h_interfaces.md.

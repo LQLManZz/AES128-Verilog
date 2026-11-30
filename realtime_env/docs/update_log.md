@@ -198,3 +198,20 @@
   - RTL với mô hình FT232H, ảnh 64×64 AES-256: `ft245` 1,239 ms (21,6 MB/s tổng hai chiều), `ft245a` 4,067 ms, so với 2,262 ms của `fx2`. Mọi lần chạy khớp `gcm_model`, không vi phạm giao thức.
   - `selftest --sim rtl` AES-128 3/3 PASS và `--sim emu` AES-256 4/4 PASS trên cả hai link.
   - Chưa nối FT232H thật. Timing 60 MHz của `ft245` chưa qua Libero ở commit này.
+
+---
+
+## Update Entry: 2026-11-30 (đợt 2) — Bitstream `ft245`, `ft245a` qua Libero
+- **Date:** 2026-11-30
+- **Changed Files:**
+  - `realtime_env/rtl/common/ft245_sync_link.sv`, `aes_ft245.sdc`, `aes_ft245.pdc`, `build_ft245.tcl`
+  - `realtime_env/rtl/common/aes_ft245_async.pdc` (Created)
+  - `realtime_env/rtl/aes256/tb_ft245_stream.sv`, `realtime_env/docs/ft232h_interfaces.md`
+- **Reason:** Người dùng cần file nạp cho AES-128 và AES-256 qua FT232H.
+- **Impact Summary:**
+  - Lần build đầu: hai root async dừng ở Place & Route vì synthesis bỏ `ft_clkout` không dùng; `aes_ft245_async.pdc` là PDC không có chân này. Hai root sync vi phạm setup ở đường ra `ft_data` (tới −1,12 ns): CLKOUT từ E12 vào fabric mất ~2,85 ns.
+  - `ft245_sync_link`: dữ liệu lên bus trước WR# một clock và chỉ đổi ở cạnh để WR# cao. SDC cho `ft_data` multicycle 2. Vẫn 2 clock mỗi byte; testbench kiểm tra dữ liệu giữ đủ 2 clock (bản cũ bị bắt lỗi).
+  - Sau đó còn vi phạm hold ở đường vào (tới −0,26 ns). Hai root sync bật Repair Minimum Delay, là tuỳ chọn theo từng Design Root.
+  - Libero 2026.1, post-layout, ba corner: cả 4 root đạt setup và hold. Tài nguyên: `aes256_ft245_top` 35 564 4LUT / 8 802 DFF, `aes128_ft245_top` 28 103 / 7 258, `aes256_ft245_async_top` 33 398 / 8 732, `aes128_ft245_async_top` 26 536 / 7 188.
+  - `export_bitstreams.tcl` đã ghi bốn job vào `AES-GCM-Libero/bitstreams/`. Mô phỏng RTL không đổi: ảnh 64×64 AES-256 1,239 ms (`ft245`) và 4,067 ms (`ft245a`); selftest RTL AES-256 4/4, AES-128 3/3 PASS.
+  - Chưa nạp lên kit.

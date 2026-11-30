@@ -128,6 +128,8 @@ module tb_ft245_stream #(
     //-------------------------------------------------------------------------
     generate if (SYNC_FIFO) begin : g_sync
         logic oe_seen = 1'b0;   // OE# was low at the previous edge
+        logic [7:0] data_seen;  // The bus at the previous edge, while the FPGA drove it
+        logic       fpga_seen = 1'b0;
 
         // The watchdog lets the engine run once CLKOUT does, and resets it when CLKOUT stops
         initial begin
@@ -155,10 +157,15 @@ module tb_ft245_stream #(
             if (!ft_wr_n && !ft_txe_n) begin
                 if (!dut.data_oe || ft_drives) $fatal(1, "WR# while the FPGA does not own the bus at %0t", $time);
                 if ($isunknown(ft_data))       $fatal(1, "WR# with data %h at %0t", ft_data, $time);
+                // aes_ft245.sdc times ft_data over two clocks: it must not change in the last one
+                if (!fpga_seen || ft_data !== data_seen)
+                    $fatal(1, "WR# takes data %h set less than two clocks before, at %0t", ft_data, $time);
                 tx_buf.push_back(ft_data);
                 writes++;
             end
-            oe_seen = (ft_oe_n === 1'b0);
+            oe_seen   = (ft_oe_n === 1'b0);
+            data_seen = ft_data;
+            fpga_seen = dut.data_oe;
             // Flags and data follow the edge, from the state the edge left
             ft_rxf_n  <= #(T_CO * 1ns) (rx_buf.size() == 0);
             ft_txe_n  <= #(T_CO * 1ns) (tx_buf.size() >= BUFFER);

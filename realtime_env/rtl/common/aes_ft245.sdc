@@ -17,6 +17,12 @@ set_input_delay -clock {ft_clk} -min 1.0 [get_ports {ft_data[*] ft_rxf_n ft_txe_
 set_output_delay -clock {ft_clk} -max 9.0 [get_ports {ft_data[*] ft_rd_n ft_wr_n ft_oe_n}]
 set_output_delay -clock {ft_clk} -min 0.0 [get_ports {ft_data[*] ft_rd_n ft_wr_n ft_oe_n}]
 
+# ft245_sync_link changes the data and its enable only on an edge that leaves WR# high, so the
+# FT232H samples them two edges later (tb_ft245_stream checks it). One cycle is too short: CLKOUT
+# reaches the fabric about 2.9 ns after its pin. Hold stays on the launch edge.
+set_multicycle_path 2 -setup -to [get_ports {ft_data[*]}]
+set_multicycle_path 1 -hold  -to [get_ports {ft_data[*]}]
+
 # SIWU# is a strobe several CLKOUT long; rst_n is synchronized; the LEDs have no timing partner
 set_false_path -from [get_ports {rst_n}]
 set_false_path -to   [get_ports {ft_siwu_n led_busy led_done led_unused[*]}]
