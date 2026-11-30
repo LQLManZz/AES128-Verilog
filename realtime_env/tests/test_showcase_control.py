@@ -91,3 +91,9 @@ def test_showcase_opens_and_closes_its_control_port(monkeypatch):
     monkeypatch.setattr(shell.Shell, "run", lambda self: ran.append(self._control))
     assert cli.main(["showcase", "--sim", "model", "--control-port", "0"]) == 0
     assert ran == [None]
+
+
+def test_an_empty_attack_fails_at_once_instead_of_waiting():
+    out = []
+    assert control.attack_console([""], port=1, write=out.append) == 2  # Port 1: it never tries to connect
+    assert "Lệnh trống" in out[-1]

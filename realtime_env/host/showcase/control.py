@@ -119,7 +119,11 @@ def attack_console(words: List[str], port: int, read: Callable[[str], str] = inp
     """`attack camera flip` sends one command; `attack` alone opens a prompt until quit."""
     try:
         if words:
-            write(send(" ".join(words), port))
+            text = " ".join(words).strip()
+            if not text:  # The showcase skips empty lines, so the reply would never come
+                write(f"[!] Lệnh trống.\n{help_text()}")
+                return 2
+            write(send(text, port))
             return 0
         write(help_text())
         while True:
