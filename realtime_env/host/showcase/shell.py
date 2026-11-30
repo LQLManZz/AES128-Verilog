@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 from .. import run_log
 from ..camera_view import _BACKGROUND, _BAD, _CARD, _MUTED, _TEXT, _WARN, load_font
 from . import control as remote_control
+from . import preflight
 
 WINDOW = "AES-128-GCM showcase"
 WIDTH = 1472              # The width of the camera window at 640x480
@@ -93,7 +94,7 @@ class Shell:
         return self.scenes[self._index]
 
     def _fail(self, error: Exception) -> None:
-        self._error = f"[!] {error}"
+        self._error = f"[!] {preflight.explain(error, ' → ')}"
         self._stop()
         if self._on_error is not None:  # After stop(): no thread of the scene still uses the link
             try:
