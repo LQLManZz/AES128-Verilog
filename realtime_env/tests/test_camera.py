@@ -437,3 +437,11 @@ def test_stream_stops_while_reconnecting(monkeypatch):
     started = time.perf_counter()
     source.close()
     assert time.perf_counter() - started < 0.5 and not source._thread.is_alive()
+
+
+def test_unreachable_stream_says_to_check_the_network():
+    started = time.perf_counter()
+    with pytest.raises(OSError) as error:
+        camera.open_source("rtsp://admin:L2B7KQ@127.0.0.1:9/cam/realmonitor?channel=1&subtype=1", 0)
+    assert "camera's network" in str(error.value) and "L2B7KQ" not in str(error.value)
+    assert time.perf_counter() - started < 10  # Gives up within the stream timeout, not OpenCV's 30 s

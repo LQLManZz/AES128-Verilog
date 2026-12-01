@@ -185,6 +185,8 @@ def open_capture(source) -> "cv2.VideoCapture":
 def open_source(source: Optional[str], index: int, realtime: bool = False, loop: bool = False, limit: float = 0.0):
     capture = open_capture(source if source else index)
     if not capture.isOpened():
+        if is_stream(source):  # Most often the PC moved to another WiFi than the camera's
+            raise OSError(f"Cannot open camera stream {shown(source)}: is this PC on the camera's network?")
         raise OSError(f"Cannot open {'video ' + shown(source) if source else f'camera {index}'}")
     fps = capture.get(cv2.CAP_PROP_FPS) or _DEFAULT_FPS
     if is_stream(source):
