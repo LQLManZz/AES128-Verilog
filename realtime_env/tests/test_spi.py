@@ -145,6 +145,27 @@ def test_ft232h_link_needs_pyftdi(monkeypatch):
         spi_link.Ft232hLink("ftdi://ftdi:232h/1", 15_000_000)
 
 
+def test_ft232h_link_splits_a_frame_under_one_chip_select(monkeypatch):
+    """pyftdi writes a full-duplex exchange before reading it, and the FT232H holds 1 KB of
+    replies: a bigger piece stalls the MPSSE and the USB write times out."""
+    spi = pytest.importorskip("pyftdi.spi")
+    calls = []
+
+    class Port:
+        def exchange(self, out, readlen, start, stop, duplex):
+            assert duplex and readlen == len(out) <= spi_link.FULL_DUPLEX_BYTES
+            calls.append((bytes(out), start, stop))
+            return bytes(b ^ 0xFF for b in out)
+
+    monkeypatch.setattr(spi.SpiController, "configure", lambda self, url, **kwargs: None)
+    monkeypatch.setattr(spi.SpiController, "get_port", lambda self, cs, freq, mode: Port())
+    link = spi_link.Ft232hLink("ftdi://ftdi:232h/1", 30_000_000)
+    frame = bytes(i % 251 for i in range(3 * spi_link.FULL_DUPLEX_BYTES + 5))
+    assert link.exchange(frame) == bytes(b ^ 0xFF for b in frame)
+    assert b"".join(out for out, _, _ in calls) == frame
+    assert [(start, stop) for _, start, stop in calls] == [(True, False), (False, False), (False, False), (False, True)]
+
+
 def test_ft232h_link_without_the_device_is_an_os_error(monkeypatch):
     spi = pytest.importorskip("pyftdi.spi")
     from pyftdi.usbtools import UsbToolsError

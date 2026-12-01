@@ -9,10 +9,11 @@ from .packet_file import Packet
 
 READ_BYTES = 512
 READ_RETRIES = 1000
+FULL_DUPLEX_BYTES = 512  # Half of the FT232H's 1 KB buffer towards the PC
 
 
 class Ft232hLink:
-    """One full-duplex exchange per frame. pyftdi drives spi_cs_n around each one."""
+    """One spi_cs_n low period per frame, clocked in full-duplex pieces. pyftdi drives spi_cs_n."""
 
     def __init__(self, url: str, frequency: int):
         try:
@@ -30,7 +31,14 @@ class Ft232hLink:
         self._port = self._controller.get_port(cs=0, freq=frequency, mode=0)
 
     def exchange(self, frame: bytes) -> bytes:
-        return bytes(self._port.exchange(frame, readlen=len(frame), duplex=True))
+        # pyftdi writes a whole full-duplex piece before reading it back, and the FT232H holds only
+        # 1 KB of replies: pieces that fit, with spi_cs_n held low across them, keep it one frame
+        answer = bytearray()
+        for start in range(0, len(frame), FULL_DUPLEX_BYTES):
+            piece = frame[start:start + FULL_DUPLEX_BYTES]
+            answer += self._port.exchange(piece, readlen=len(piece), start=start == 0,
+                                          stop=start + len(piece) >= len(frame), duplex=True)
+        return bytes(answer)
 
     def close(self) -> None:
         self._controller.terminate()
