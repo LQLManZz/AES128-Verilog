@@ -250,13 +250,17 @@ def ask_round(ask: Ask, session: Session) -> Optional[Tuple[List[str], Optional[
 
 
 def run_menu(ask: Ask, execute: Callable[[List[str]], int], advanced: bool = False,
-             find_port: Callable[[], Optional[str]] = find_kit_port, mono: bool = False) -> int:
-    """Rounds until Exit. Returns the exit code of the last run."""
+             find_port: Callable[[], Optional[str]] = find_kit_port, mono: bool = False, *,
+             link: Optional[str] = None) -> int:
+    """Rounds until Exit. Returns the exit code of the last run. `link` skips the link question."""
     session = Session(advanced, mono=mono)
     code = 0
     try:
         if advanced:
             print("Chế độ mở rộng: mọi đường truyền, chế độ chạy và tuỳ chọn")
+        if link:
+            session.link = link
+        elif advanced:
             session.link = LINK_ORDER[ask_number(ask, PROMPTS["link"], len(LINK_ORDER)) - 1]
         if LINKS[session.link].transport == "uart":
             session.port = find_port()

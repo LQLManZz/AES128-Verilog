@@ -155,7 +155,7 @@ def test_raw_message_shows_the_golden_model_next_to_the_link(tmp_path, capsys):
     assert run_raw(tmp_path, "--data", "00" * 16) == 0
     text = capsys.readouterr().out
     assert "GOLDEN" in text
-    assert "data OK tag OK -> MATCH" in text
+    assert "data OK tag OK" in text and "MISMATCH" not in text
 
 
 def test_raw_message_that_differs_from_the_golden_model_fails_and_says_where(monkeypatch, tmp_path, capsys):

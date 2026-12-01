@@ -151,3 +151,26 @@ def test_showcase_asks_no_key():
     answers = iter(["4", "1"])
     assert menu.ask_round(lambda prompt: next(answers), session) == (
         ["showcase", "--link", "uart12m", "-p", "COM12"], None)
+
+
+def test_link_flag_opens_the_menu_on_that_link_without_asking(monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr(menu, "run_menu", lambda ask, execute, advanced, mono, link: opened.append(link) or 0)
+    assert main(["--advanced", "--link", "spi30"]) == 0
+    assert opened == ["spi30"]
+
+
+def test_link_flag_skips_the_link_question():
+    ran = []
+    menu.run_menu(answers("4", "2", "0"), lambda arguments: ran.append(arguments) or 0, True, lambda: None,
+                  link="spi30")
+    assert ran == [["showcase", "--link", "spi30", "--sim", "model"]]
+
+
+@pytest.mark.parametrize("arguments, complaint", [
+    (["--link", "spi30"], "cần --advanced"),
+    (["--advanced", "--link", "nope"], "phải là một trong"),
+])
+def test_link_flag_is_refused_without_advanced_or_when_unknown(arguments, complaint, capsys):
+    assert main(arguments) == 2
+    assert complaint in capsys.readouterr().out

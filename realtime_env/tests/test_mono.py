@@ -54,7 +54,7 @@ def test_no_mono_asks_every_round_and_guards_the_iv():
 def test_the_menu_runs_mono_unless_told_otherwise(monkeypatch, tmp_path, capsys):
     from host import cli
     seen = []
-    monkeypatch.setattr(cli.menu, "run_menu", lambda ask, execute, advanced, mono: seen.append(mono) or 0)
+    monkeypatch.setattr(cli.menu, "run_menu", lambda ask, execute, advanced, mono, link: seen.append(mono) or 0)
     assert main([]) == 0 and main(["--no-mono"]) == 0 and main(["--advanced"]) == 0
     assert seen == [True, False, True]
     assert main(["--no-mono", "raw", "--data", "00", "--key", KEY, "--iv", IV]) == 2

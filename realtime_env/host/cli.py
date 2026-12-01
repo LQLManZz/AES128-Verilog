@@ -767,6 +767,15 @@ def run_command(argv: List[str], advanced: bool, mono: bool = False) -> int:
     return code
 
 
+def menu_link(rest: List[str]) -> Tuple[Optional[str], List[str]]:
+    """`--link X` alone opens the menu on that link: returns X and what is left, or (None, rest) untouched."""
+    if len(rest) == 2 and rest[0] == "--link":
+        return rest[1], []
+    if len(rest) == 1 and rest[0].startswith("--link="):
+        return rest[0].split("=", 1)[1], []
+    return None, rest
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -774,9 +783,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     advanced, mono = ADVANCED in argv, MONO in argv
     rest = [token for token in argv if token not in (ADVANCED, MONO, NO_MONO)]
-    if not rest:  # The menu runs --mono unless told otherwise
+    link, left = menu_link(rest)
+    if not left:  # The menu runs --mono unless told otherwise
+        if link not in (None, *links.LINKS):
+            print(f"[!] --link phải là một trong: {', '.join(links.LINKS)}")
+            return 2
+        if link not in (None, DEFAULT_LINK) and not advanced:
+            print(f"[!] --link {link} cần {ADVANCED}: python main.py {ADVANCED} --link {link}")
+            return 2
         return menu.run_menu(input, lambda arguments: run_command(arguments, advanced), advanced,
-                             mono=NO_MONO not in argv)
+                             mono=NO_MONO not in argv, link=link)
     if NO_MONO in argv:
         print(f"[!] {NO_MONO} chỉ dùng cho menu: dòng lệnh vốn không có --mono")
         return 2
