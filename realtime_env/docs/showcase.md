@@ -378,6 +378,11 @@ Kiểm trên kit theo §6: camera 1 000 khung với 0 lỗi tag khi không tấn
 - Mức 1 chỉ đổi người bấm: người ở máy khác gửi lệnh qua SSH, dữ liệu vẫn ở máy demo.
 - Mức 2 có máy thật ở giữa: byte của camera, cuộc gọi, firmware, công tơ đi qua máy đó, và nó sửa, phát lại, chèn hoặc nuốt gói mà không có key. IP và bộ đếm vẫn chặn. Đây đúng là mô hình đe dọa của E2EE: máy chủ ở giữa bị chiếm.
 
+**"SSH đã mã hóa rồi, sao còn cần AES-GCM?"**
+- SSH chỉ bảo vệ lệnh của người tấn công trên đường tới máy demo, không bảo vệ dữ liệu bị tấn công. Gói bị chặn là nhờ tag GCM và bộ đếm, không nhờ SSH.
+- SSH và TLS mã hóa từng chặng và giải mã tại máy chủ, nên máy chủ đọc được. E2EE giữ dữ liệu kín qua cả máy chủ: relay ở mức 2 đứng đúng chỗ TLS kết thúc và chỉ thấy header, ciphertext, tag.
+- SSH cũng dùng mã có xác thực cùng họ (AES-GCM hoặc ChaCha20-Poly1305; `ssh -v` in dòng `cipher:`). Cùng loại thuật toán, khác chỗ đặt: một chặng so với đầu cuối.
+
 **"Số trên màn hình là thật hay giả lập?"**
 - Mọi số mang nhãn. [kit] là đo trên bo mạch, [giả lập] là chạy `--sim`, [thiết kế] là số lý thuyết (800 MB/s của lõi [B-3]), [RTL] là đo bằng mô phỏng QuestaSim, [ngoài] là nguồn bên ngoài, [ước tính] là chưa đo (Fmax 98 MHz).
 
