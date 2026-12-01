@@ -17,8 +17,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import camera, framing, gcm_model, links, run_log
-from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _GAP, _HEADER_HEIGHT, _METRIC_HEIGHT, _MUTED,
-                           _PANEL_HEIGHT, _TEXT, FrameResult, View, load_font)
+from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _GAP, _HEADER_HEIGHT, _METRIC_HEIGHT,
+                           _PANEL_HEIGHT, _TEXT, FrameResult, View, draw_caption, draw_header,
+                           load_font)
 from . import attacker, frame, metrics, nonce, relay
 
 STRIP_HEIGHT = 40
@@ -303,10 +304,10 @@ class CameraScene:
         height = panels_top + _PANEL_HEIGHT + _GAP + _METRIC_HEIGHT + _GAP + STRIP_HEIGHT
         layer = Image.fromarray(np.full((height, width, 3), _BACKGROUND, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
-        draw.text((_GAP + 4, 9), "E2EE tắt", font=self._fonts[19], fill=_BAD)
-        captions = ((_LABELS[0], _MUTED), ("Đám mây, kẻ nghe lén thấy: video rõ", _BAD), ("App chủ nhà", _MUTED))
+        draw_header(draw, width, "E2EE tắt", title_color=_BAD)
+        captions = ((_LABELS[0], _TEXT), ("Đám mây, kẻ nghe lén thấy: video rõ", _BAD), ("App chủ nhà", _TEXT))
         for index, (caption, color) in enumerate(captions):
-            draw.text((self._left(index), _HEADER_HEIGHT + 3), caption, font=self._fonts[15], fill=color)
+            draw_caption(draw, self._left(index), self._panel[0], caption, label_color=color)
         bottom = panels_top + _PANEL_HEIGHT + _GAP
         draw.text((width // 2, (bottom + height) // 2), "Video rời nhà ở dạng rõ. Bấm E để bật E2EE.",
                   font=self._fonts[19], fill=_TEXT, anchor="mm")

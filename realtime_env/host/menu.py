@@ -14,34 +14,43 @@ from typing import Callable, List, Optional, Sequence, Set, Tuple
 from .links import LINKS
 
 DEFAULTS = {"size": "640x480", "quality": "70", "fps": "0"}
+RULE_WIDTH = 78  # As wide as the report's sections
+_LABEL_WIDTH = 29  # Answers start in one column, except on the longer advanced questions
+
+
+def question(label: str) -> str:
+    """One indented question; `[x]` in a label is what Enter takes."""
+    return f"  {label:<{_LABEL_WIDTH}} › "
+
+
 PROMPTS = {
-    "header": "AES-GCM | {link} | {port}",
-    "pick": "> ",
-    "link": "Đường truyền [1 UART 12M, 2 USB FX2LP, 3 SPI 30 FT232H, 4 FIFO sync FT232H, 5 FIFO async FT232H] (1): ",
-    "run_on": "Chạy trên [1 FPGA, 2 Sim] (1): ",
-    "run_on_advanced": "Chạy trên [1 FPGA, 2 Sim, 3 Giả lập emu{rtl}] (1): ",
-    "size": "Độ phân giải WxH ({def}): ",
-    "quality": "Chất lượng 1..100 ({def}): ",
-    "fpga": "FPGA giải mã? y/N: ",
-    "fps": "fps tối đa ({def} = camera default): ",
-    "codec": "Codec [1 H.264, 2 JPEG] (1): ",
-    "source": "Video thay camera (trống = camera): ",
-    "tamper": "Lật bit mỗi N khung (0 = tắt): ",
-    "image": "Ảnh/thư mục: ",
-    "image_size": "Kích thước WxH (gốc): ",
-    "raw": "File/Raw hex: ",
-    "tag": "Tag-Reference (trống = mã hoá): ",
-    "aes": "AES [1 128, 2 256] (2): ",
-    "key": "Cipherkey hex: ",
-    "iv": "IV hex: ",
-    "aad": "AAD hex (trống): ",
-    "port": "Cổng COM: ",
-    "again": "Enter để về menu ",
-    "mono_kept": "Cipherkey, IV, AAD cố định (--mono)",
+    "pick": "› ",
+    "link": question("Đường truyền [1]"),
+    "link_choices": "  1 UART 12M · 2 FX2LP · 3 SPI 30M · 4 FIFO sync · 5 FIFO async",
+    "run_on": question("Chạy trên 1 FPGA · 2 Sim [1]"),
+    "run_on_advanced": "  Chạy trên 1 FPGA · 2 Sim · 3 Emu{rtl} [1] › ",
+    "size": question(f"Độ phân giải WxH [{DEFAULTS['size']}]"),
+    "quality": question(f"Chất lượng 1–100 [{DEFAULTS['quality']}]"),
+    "fpga": question("FPGA giải mã? [y/N]"),
+    "fps": question(f"fps tối đa [{DEFAULTS['fps']} = theo camera]"),
+    "codec": question("Codec 1 H.264 · 2 JPEG [1]"),
+    "source": question("Video thay camera [camera]"),
+    "tamper": question("Lật bit mỗi N khung [0 = tắt]"),
+    "image": question("Ảnh hoặc thư mục"),
+    "image_size": question("Kích thước WxH [gốc]"),
+    "raw": question("File hoặc hex"),
+    "tag": question("Tag tham chiếu [mã hoá]"),
+    "aes": question("AES 1 128 · 2 256 [2]"),
+    "key": question("Cipherkey hex"),
+    "iv": question("IV hex"),
+    "aad": question("AAD hex [trống]"),
+    "port": question("Cổng COM"),
+    "again": "  Enter để về menu ",
+    "mono_kept": "  Cipherkey, IV, AAD giữ từ vòng đầu (mono)",
 }
-MODES = (("camera", "Camera"), ("image", "Img"), ("raw", "Raw text"), ("showcase", "Showcase"))
+MODES = (("camera", "Camera"), ("image", "Ảnh"), ("raw", "Raw text"), ("showcase", "Showcase"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
-EXIT_LABEL = "Exit"
+EXIT_LABEL = "Thoát"
 LINK_ORDER = ("uart12m", "fx2", "spi30", "ft245", "ft245a")
 SIM_ORDER = ("", "model", "emu", "rtl")
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
@@ -85,7 +94,7 @@ def ask_until(ask: Ask, prompt: str, check: Callable[[str], Optional[str]], defa
         complaint = check(answer)
         if complaint is None:
             return answer
-        print(f"[!] {complaint}")
+        print(f"  ! {complaint}")
 
 
 def ask_number(ask: Ask, prompt: str, count: int, default: str = "1") -> int:
@@ -128,11 +137,12 @@ def quality_check(answer: str) -> Optional[str]:
 
 def header(session: Session) -> str:
     preset = LINKS[session.link]
+    parts = ["AES-GCM", preset.label]  # The other links name their chip in the label
     if preset.transport == "uart":
-        where = f"{session.port} (kênh D)" if session.found else (session.port or "chưa thấy kit")
-    else:
-        where = "FX2LP" if preset.transport == "fx2" else "FT232H"
-    return PROMPTS["header"].format(link=preset.label, port=where) + (" | --mono" if session.mono else "")
+        parts.append(f"{session.port} (kênh D)" if session.found else (session.port or "chưa thấy kit"))
+    parts += (["mono"] if session.mono else []) + (["mở rộng"] if session.advanced else [])
+    title = " · ".join(parts)
+    return f"── {title} ".ljust(RULE_WIDTH, "─")
 
 
 def menu_items(session: Session) -> List[Tuple[str, str]]:
@@ -141,7 +151,7 @@ def menu_items(session: Session) -> List[Tuple[str, str]]:
 
 def ask_mode(ask: Ask, session: Session) -> Optional[str]:
     items = menu_items(session)
-    print(" " + "   ".join(f"{number} {label}" for number, (_, label) in enumerate(items, 1)) + f"   0 {EXIT_LABEL}")
+    print("  " + "   ".join(f"{number} {label}" for number, (_, label) in enumerate(items, 1)) + f"   0 {EXIT_LABEL}")
     choices = {str(number): mode for number, (mode, _) in enumerate(items, 1)}
     answer = ask_until(ask, PROMPTS["pick"], lambda a: None if a in choices or a == "0" else "Chọn một số trong menu")
     return choices.get(answer)
@@ -151,7 +161,7 @@ def ask_sim(ask: Ask, session: Session, mode: str) -> str:
     if not session.advanced:
         return SIM_ORDER[ask_number(ask, PROMPTS["run_on"], 2) - 1]
     rtl = mode not in ("camera", "showcase")  # Both need real time
-    prompt = PROMPTS["run_on_advanced"].format(rtl=", 4 RTL" if rtl else "")
+    prompt = PROMPTS["run_on_advanced"].format(rtl=" · 4 RTL" if rtl else "")
     return SIM_ORDER[ask_number(ask, prompt, 4 if rtl else 3) - 1]
 
 
@@ -169,13 +179,12 @@ def link_arguments(ask: Ask, session: Session, sim: str) -> List[str]:
 
 def camera_arguments(ask: Ask, session: Session) -> List[str]:
     arguments = []
-    size = ask_until(ask, PROMPTS["size"].format(**{"def": DEFAULTS["size"]}), size_check, DEFAULTS["size"])
-    quality = ask_until(ask, PROMPTS["quality"].format(**{"def": DEFAULTS["quality"]}), quality_check,
-                        DEFAULTS["quality"])
+    size = ask_until(ask, PROMPTS["size"], size_check, DEFAULTS["size"])
+    quality = ask_until(ask, PROMPTS["quality"], quality_check, DEFAULTS["quality"])
     arguments += ["--size", size] if size != DEFAULTS["size"] else []
     arguments += ["--quality", quality] if quality != DEFAULTS["quality"] else []
     arguments += ["--fpga-decrypt"] if ask_yes(ask, PROMPTS["fpga"]) else []
-    fps = ask_until(ask, PROMPTS["fps"].format(**{"def": DEFAULTS["fps"]}), fps_check, DEFAULTS["fps"])
+    fps = ask_until(ask, PROMPTS["fps"], fps_check, DEFAULTS["fps"])
     arguments += ["--fps", fps] if float(fps) > 0 else []
     if session.advanced:
         arguments += ["--codec", "jpeg"] if ask_number(ask, PROMPTS["codec"], 2) == 2 else []
@@ -219,7 +228,7 @@ def secret_arguments(ask: Ask, session: Session) -> Tuple[List[str], Tuple[str, 
         iv = clean_hex(ask_until(ask, PROMPTS["iv"], hex_check((12,), "IV")))
         if (key, iv[:16]) not in session.used:
             break
-        print("[!] Key này đã chạy với IV cùng 8 byte đầu trong phiên: các bộ đếm IV sẽ trùng. Đổi 8 byte đầu của IV.")
+        print("  ! IV trùng 8 byte đầu với lần chạy trước cùng key, bộ đếm sẽ lặp. Đổi 8 byte đầu của IV.")
     aad = clean_hex(ask_until(ask, PROMPTS["aad"], hex_check(range(1, 241), "AAD", optional=True)))
     return ["--key", key, "--iv", iv] + (["--aad", aad] if aad else []), (key, iv[:16])
 
@@ -256,11 +265,10 @@ def run_menu(ask: Ask, execute: Callable[[List[str]], int], advanced: bool = Fal
     session = Session(advanced, mono=mono)
     code = 0
     try:
-        if advanced:
-            print("Chế độ mở rộng: mọi đường truyền, chế độ chạy và tuỳ chọn")
         if link:
             session.link = link
         elif advanced:
+            print(PROMPTS["link_choices"])
             session.link = LINK_ORDER[ask_number(ask, PROMPTS["link"], len(LINK_ORDER)) - 1]
         if LINKS[session.link].transport == "uart":
             session.port = find_port()

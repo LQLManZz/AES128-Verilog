@@ -30,7 +30,7 @@ def test_the_menu_asks_key_iv_and_aad_once(capsys):
     assert ran == [["image", "a.png", "--link", "uart12m", "--sim", "model", *secrets],
                    ["image", "b.png", "--link", "uart12m", "--sim", "model", *secrets]]
     out = capsys.readouterr().out
-    assert "| --mono" in out and "Cipherkey, IV, AAD cố định (--mono)" in out
+    assert " · mono ─" in out and "Cipherkey, IV, AAD giữ từ vòng đầu (mono)" in out
 
 
 def test_every_mode_shares_the_key_iv_and_empty_aad_of_the_first_round():

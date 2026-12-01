@@ -29,7 +29,7 @@ def one_round(*replies, advanced=False, port="COM12"):
 
 def test_header_names_the_link_and_the_kit_port(capsys):
     one_round("0")
-    assert "AES-GCM | UART 12 Mbaud | COM12 (kênh D)" in capsys.readouterr().out
+    assert "── AES-GCM · UART 12 Mbaud · COM12 (kênh D) ─" in capsys.readouterr().out
 
 
 def test_header_says_when_the_kit_is_missing(capsys):
@@ -39,7 +39,7 @@ def test_header_says_when_the_kit_is_missing(capsys):
 
 def test_plain_menu_offers_three_modes_and_exit(capsys):
     one_round("0")
-    assert " 1 Camera   2 Img   3 Raw text   4 Showcase   0 Exit" in capsys.readouterr().out
+    assert "  1 Camera   2 Ảnh   3 Raw text   4 Showcase   0 Thoát" in capsys.readouterr().out
 
 
 def test_camera_keeps_the_defaults_on_enter():

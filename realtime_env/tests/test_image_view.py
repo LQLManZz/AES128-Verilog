@@ -30,7 +30,7 @@ def shown(folder, passed=True):
 
 def panels(canvas, size):
     width, height = size
-    top = 40 + 26
+    top = image_view._HEADER_HEIGHT + image_view._CAPTION_HEIGHT
     return [canvas[top:top + height, 8 + i * (width + 8):8 + i * (width + 8) + width] for i in range(3)]
 
 

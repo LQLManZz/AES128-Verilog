@@ -13,6 +13,7 @@ import numpy as np
 from . import camera_view, codec, console, framing, gcm_model, run_log, tagcheck
 from .camera_view import Backlog, FrameResult
 from .codec import compress  # noqa: F401  (kept here for callers of the JPEG path)
+from .links import LINKS
 from .pipeline import FrameQueue, Stages
 from .protocol import MAX_DATA_BLOCKS
 
@@ -578,7 +579,9 @@ def run(args, secrets, channel, report: console.Report) -> int:
         if args.no_window:
             stream = process_frames(args, secrets, channel, source, stats, lambda result: None)
         else:
-            title = f"{args.link}, AES-{len(secrets.key) * 8}, {where}, {wanted.upper()}"
+            link = LINKS[args.link].label if args.link in LINKS else args.link
+            coding = {"h264": "H.264"}.get(wanted, wanted.upper())
+            title = " · ".join((link, f"AES-{len(secrets.key) * 8}", coding, where))
             stream = run_with_window(args, secrets, channel, source, stats, open_view(args, title, source))
         used = stream.encoder.name
         if stream.codec_note:

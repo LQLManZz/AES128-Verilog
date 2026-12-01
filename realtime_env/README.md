@@ -33,22 +33,22 @@ python realtime_env/main.py
 ```
 
 ```
-AES-GCM | UART 12 Mbaud | COM12 (kênh D)
- 1 Camera   2 Img   3 Raw text   4 Showcase   0 Exit
-> 1
-Chạy trên [1 FPGA, 2 Sim] (1):
-Độ phân giải WxH (640x480):
-Chất lượng 1..100 (70):
-FPGA giải mã? y/N:
-fps tối đa (0 = camera default):
-Cipherkey hex:
-IV hex:
-AAD hex (trống):
+── AES-GCM · UART 12 Mbaud · COM12 (kênh D) · mono ───────────────────────────
+  1 Camera   2 Ảnh   3 Raw text   4 Showcase   0 Thoát
+› 1
+  Chạy trên 1 FPGA · 2 Sim [1]  ›
+  Độ phân giải WxH [640x480]    ›
+  Chất lượng 1–100 [70]         ›
+  FPGA giải mã? [y/N]           ›
+  fps tối đa [0 = theo camera]  ›
+  Cipherkey hex                 ›
+  IV hex                        ›
+  AAD hex [trống]               ›
 ```
 
-Nhấn Enter để dùng giá trị trong ngoặc. Không thấy kit thì menu hỏi `Cổng COM:` một lần cho cả phiên.
+Nhấn Enter để dùng giá trị trong ngoặc vuông. Không thấy kit thì menu hỏi `Cổng COM` một lần cho cả phiên.
 
-Menu chạy `--mono` mặc định: `Cipherkey hex:`, `IV hex:` và `AAD hex (trống):` chỉ hỏi ở vòng đầu, dù vòng đó là Camera, Img hay Raw text, và mọi vòng sau dùng lại. Enter ở câu AAD nghĩa là không có AAD. `python main.py --no-mono` trở về cách cũ: hỏi key, IV, AAD mỗi vòng và từ chối chạy lại cùng key với IV trùng 8 byte đầu, vì 4 byte cuối là bộ đếm chunk.
+Menu chạy `--mono` mặc định: `Cipherkey hex`, `IV hex` và `AAD hex` chỉ hỏi ở vòng đầu, dù vòng đó là Camera, Ảnh hay Raw text, và mọi vòng sau dùng lại. Enter ở câu AAD nghĩa là không có AAD. `python main.py --no-mono` trở về cách cũ: hỏi key, IV, AAD mỗi vòng và từ chối chạy lại cùng key với IV trùng 8 byte đầu, vì 4 byte cuối là bộ đếm chunk.
 
 Hoặc đưa đủ tham số. Không có `--advanced` thì dòng lệnh chỉ nhận những gì menu thường hỏi: `--link uart12m`, `--sim model`, `-p`, `--key`, `--iv`, `--aad`, `--size`, `--quality`, `--fpga-decrypt`, `--fps`, `--data`, `--file`, `--op`, `--tag`.
 

@@ -264,8 +264,12 @@ def test_buffering_never_counts_backwards(view, stats):
     assert view._filled == 15
 
 
-def test_throughput_card_shows_what_reached_the_ip_per_second(view):
-    assert view._throughput_card(camera.Recent(30.0, 20.0, 0.5123)) == ("Thông lượng", "0.51 MB/s", camera_view._TEXT)
+def test_the_status_bar_shows_what_reached_the_ip_per_second(view):
+    assert ("Thông lượng", "0.51 MB/s", camera_view._TEXT) in view.status_items(camera.Recent(30.0, 20.0, 0.5123), 0)
+
+
+def test_the_status_bar_turns_red_on_a_failed_tag(view):
+    assert view.status_items(camera.Recent(30.0, None), 2)[-1] == ("Tag", "2 khung lỗi", camera_view._BAD)
 
 
 def test_a_picture_decoded_by_the_pipeline_is_shown_as_is(view, stats):
@@ -340,6 +344,12 @@ def test_a_frame_the_counter_refused_says_blocked_and_where_the_check_runs(view,
 
 def test_labels_replace_the_three_captions():
     view = View("t", "b", SIZE, "nguồn", labels=("Camera trong nhà", "Đám mây thấy", "App chủ nhà"))
-    first, second, third = view._captions(0)
-    assert first.startswith("Camera trong nhà") and second.startswith("Đám mây thấy")
-    assert third.startswith("App chủ nhà")
+    assert [label for label, _ in view._captions(0)] == ["Camera trong nhà", "Đám mây thấy", "App chủ nhà"]
+
+
+def test_captions_detail_the_frame_and_name_dropped_frames(view, stats):
+    view.publish(FrameResult(7, bytes(2048), jpeg_of(filled(0, 0, 200)), key_frame=False))
+    view.compose(None, stats, 0)
+    first, second, third = view._captions(3)
+    assert first == ("Camera trực tiếp", "bỏ 3 khung")
+    assert second == ("Ciphertext", "khung 7 (P) · 2.0 KB") and third[1].startswith("khung 7")

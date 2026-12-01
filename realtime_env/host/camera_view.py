@@ -6,6 +6,7 @@ Pillow is only handed those arrays, so it needs no conversion.
 
 import time
 from collections import deque
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
@@ -16,9 +17,9 @@ from PIL import Image, ImageDraw, ImageFont
 _WINDOW = "AES-GCM realtime"
 _PANEL_HEIGHT = 360
 _GAP = 8
-_HEADER_HEIGHT = 40
-_CAPTION_HEIGHT = 26
-_METRIC_HEIGHT = 62
+_HEADER_HEIGHT = 36
+_CAPTION_HEIGHT = 24
+_METRIC_HEIGHT = 32  # One status bar under the panels
 _REDRAW_MS = 30         # About a camera's frame rate, drawing included: faster only takes CPU from the link
 _TEXT_PERIOD_S = 0.25   # Redrawing text is the slow part, and numbers that change faster are unreadable
 _FAIL_HOLD_S = 0.5      # One failed frame must stay on screen long enough to be seen
@@ -34,17 +35,65 @@ _GOOD = (113, 204, 46)
 _BAD = (74, 75, 226)
 _WARN = (39, 159, 239)
 _FAIL_PANEL = (29, 29, 90)
+_DIVIDER = (72, 68, 64)
 
 _FONTS = ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf")
+_BOLD_FONTS = ("seguisb.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf")
 
 
-def load_font(size: int):
-    for name in _FONTS:
+def load_font(size: int, bold: bool = False):
+    for name in _BOLD_FONTS if bold else _FONTS:
         try:
             return ImageFont.truetype(name, size)
         except OSError:
             pass
     return ImageFont.load_default(size)
+
+
+@lru_cache(maxsize=None)
+def _font(size: int, bold: bool = False):
+    return load_font(size, bold)
+
+
+def draw_header(draw: ImageDraw.ImageDraw, width: int, title: str, badge: str = "", subtitle: str = "",
+                right: str = "", title_color=_TEXT) -> None:
+    """Title, then a badge chip or a muted subtitle, and muted context on the right."""
+    middle = _HEADER_HEIGHT // 2
+    left = _GAP + 4
+    draw.text((left, middle), title, font=_font(17, True), fill=title_color, anchor="lm")
+    left += draw.textlength(title, font=_font(17, True)) + 12
+    if badge:
+        badge_width = draw.textlength(badge, font=_font(13)) + 18
+        draw.rounded_rectangle((left, middle - 11, left + badge_width, middle + 11), radius=11, outline=_WARN)
+        draw.text((left + 9, middle), badge, font=_font(13), fill=_WARN, anchor="lm")
+        left += badge_width + 12
+    if subtitle:
+        draw.text((left, middle), subtitle, font=_font(14), fill=_MUTED, anchor="lm")
+    if right:
+        draw.text((width - _GAP - 4, middle), right, font=_font(14), fill=_MUTED, anchor="rm")
+
+
+def draw_caption(draw: ImageDraw.ImageDraw, left: int, width: int, label: str, detail: str = "",
+                 detail_color=_MUTED, label_color=_TEXT) -> None:
+    """A panel's name above its left edge, what it holds now above its right edge."""
+    middle = _HEADER_HEIGHT + _CAPTION_HEIGHT // 2
+    draw.text((left, middle), label, font=_font(14), fill=label_color, anchor="lm")
+    if detail:
+        draw.text((left + width, middle), detail, font=_font(13), fill=detail_color, anchor="rm")
+
+
+def draw_status(draw: ImageDraw.ImageDraw, top: int, width: int, items) -> None:
+    """One bar of (label, value, color) in equal columns, so a changing number never moves its neighbours."""
+    draw.rectangle((_GAP, top, width - _GAP - 1, top + _METRIC_HEIGHT - 1), fill=_CARD)
+    middle = top + _METRIC_HEIGHT // 2
+    column = (width - 2 * _GAP) / len(items)
+    for index, (label, value, color) in enumerate(items):
+        left = _GAP + index * column
+        if index:
+            draw.line((left, middle - 8, left, middle + 8), fill=_DIVIDER)
+        draw.text((left + 14, middle), label, font=_font(13), fill=_MUTED, anchor="lm")
+        value_left = left + 14 + draw.textlength(label, font=_font(13)) + 8
+        draw.text((value_left, middle), value, font=_font(15, True), fill=color, anchor="lm")
 
 
 COUNTER_NOTE = "IP xác thực IV, so bộ đếm ở host"  # Under a frame `accept` refused
@@ -126,7 +175,7 @@ class View:
         self._metrics_top = self._panels_top + _PANEL_HEIGHT + _GAP
         height = self._metrics_top + _METRIC_HEIGHT + _GAP
         self.canvas = np.full((height, self._width, 3), _BACKGROUND, dtype=np.uint8)
-        self._fonts = {size: load_font(size) for size in (13, 15, 19, 34)}
+        self._fonts = {size: load_font(size) for size in (15, 19, 34)}
 
         self._playback = Playback(period_s)
         self._shown: Optional[FrameResult] = None
@@ -204,42 +253,40 @@ class View:
             self._write(panel, (middle[0], middle[1] + 44), COUNTER_NOTE, 15, _TEXT, "mm")
         return panel, _BAD
 
-    @staticmethod
-    def _throughput_card(recent) -> Tuple[str, str, tuple]:
-        """Bytes sent to the IP per second, framing included: UART 12 Mbaud tops out at 1.2 MB/s each way."""
-        return "Thông lượng", f"{recent.mbps:.2f} MB/s", _TEXT
-
-    def _captions(self, dropped: int) -> Tuple[str, str, str]:
-        size_kb = len(self._shown.cipher) / 1024 if self._shown else 0
-        kind = "" if self._shown is None else (" (I)" if self._shown.key_frame else " (P)")
-        delay = "" if self._delay_s is None else f", trễ {self._delay_s:.2f} s"
+    def _captions(self, dropped: int) -> Tuple[Tuple[str, str], ...]:
+        """(name, what it holds now) for each panel; the details wait for the first frame."""
         heads = self._labels or (self._source_name, "Ciphertext", "Sau giải mã")
-        return (f"{heads[0]}, bỏ {dropped} khung", f"{heads[1]}, khung {self._last_number}{kind}, {size_kb:.1f} KB",
-                f"{heads[2]}, khung {self._last_number}{delay}")
+        first = f"bỏ {dropped} khung" if dropped else ""
+        if self._shown is None:
+            return (heads[0], first), (heads[1], ""), (heads[2], "")
+        kind = "I" if self._shown.key_frame else "P"
+        size_kb = len(self._shown.cipher) / 1024
+        delay = "" if self._delay_s is None else f" · trễ {self._delay_s:.2f} s"
+        return ((heads[0], first), (heads[1], f"khung {self._last_number} ({kind}) · {size_kb:.1f} KB"),
+                (heads[2], f"khung {self._last_number}{delay}"))
 
     def _draw_text(self, stats, dropped: int, backlog: Optional[Backlog]) -> None:
-        top = self.canvas[:self._panels_top]
-        top[:] = _BACKGROUND
-        self._write(top, (_GAP + 4, 9), "AES-GCM realtime", 19)
-        self._write(top, (self._width - _GAP - 4, 12), self._title, 15, _MUTED, "ra")
-        self._write(top, (_GAP + 190, 12), self._badge, 15, _WARN)
         stats.display_delay_s = self._delay_s
-        for index, caption in enumerate(self._captions(dropped)):
-            self._write(top, (_GAP + index * (self._panel[0] + _GAP), _HEADER_HEIGHT + 3), caption, 15, _MUTED)
+        layer = Image.new("RGB", (self._width, self._panels_top), _BACKGROUND)
+        draw = ImageDraw.Draw(layer)
+        draw_header(draw, self._width, "AES-GCM realtime", badge=self._badge, right=self._title)
+        for index, (label, detail) in enumerate(self._captions(dropped)):
+            draw_caption(draw, _GAP + index * (self._panel[0] + _GAP), self._panel[0], label, detail,
+                         _WARN if index == 0 else _MUTED)  # Only dropped frames show on the first panel
+        self.canvas[:self._panels_top] = np.asarray(layer)
 
         bottom = self.canvas[self._metrics_top:]
-        bottom[:] = _BACKGROUND
-        recent = stats.recent(_RECENT_S)
-        cards = (("Xử lý", f"{recent.fps:.1f} fps", _TEXT),
-                 ("Trễ p95", "--" if recent.rtt_p95 is None else f"{recent.rtt_p95:.1f} ms", _TEXT),
-                 self._throughput_card(recent),
-                 ("Tag", f"{stats.failed} khung lỗi" if stats.failed else "PASS, 0 lỗi", _BAD if stats.failed else _GOOD))
-        card_width = (self._width - 5 * _GAP) // 4
-        for index, (label, value, color) in enumerate(cards):
-            left = _GAP + index * (card_width + _GAP)
-            bottom[:_METRIC_HEIGHT, left:left + card_width] = _CARD
-            self._write(bottom, (left + 12, 7), label, 13, _MUTED)
-            self._write(bottom, (left + 12, 27), value, 19, color)
+        layer = Image.new("RGB", (self._width, bottom.shape[0]), _BACKGROUND)
+        draw_status(ImageDraw.Draw(layer), 0, self._width, self.status_items(stats.recent(_RECENT_S), stats.failed))
+        bottom[:] = np.asarray(layer)
+
+    @staticmethod
+    def status_items(recent, failed: int) -> Tuple[Tuple[str, str, tuple], ...]:
+        """Throughput counts the bytes sent to the IP, framing included: UART 12 Mbaud tops out at 1.2 MB/s."""
+        return (("Xử lý", f"{recent.fps:.1f} fps", _TEXT),
+                ("Trễ p95", "--" if recent.rtt_p95 is None else f"{recent.rtt_p95:.1f} ms", _TEXT),
+                ("Thông lượng", f"{recent.mbps:.2f} MB/s", _TEXT),
+                ("Tag", f"{failed} khung lỗi" if failed else "PASS", _BAD if failed else _GOOD))
 
     def compose(self, live: Optional[np.ndarray], stats, dropped: int, backlog: Optional[Backlog] = None) -> np.ndarray:
         """Draws the current state. `live` never waits for the link."""
