@@ -94,6 +94,10 @@ class FakeFx2:
         self.cpu_reset = None
         self.ram = bytearray(0x4000)
         self.silent = False
+        self._ctx = self  # usb.util.dispose_resources(device), when pyusb is installed, calls device._ctx.dispose
+
+    def dispose(self, device):
+        self.calls.append("dispose")
 
     def set_configuration(self):
         self.calls.append("configuration")
