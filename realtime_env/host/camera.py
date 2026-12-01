@@ -23,6 +23,8 @@ _MIN_QUEUE = 2         # Lets a stage start the next frame while the one after i
 BUFFER_FRAMES = 2       # Held before the first send: about 66 ms at 30 fps, enough to even out the link
 _STAT_PERIOD_S = 1.0    # A STAT line in the log this often
 _DEFAULT_FPS = 30       # What a camera means when it reports 0
+_STREAM_TIMEOUT_MS = 5000  # An IP camera silent this long is lost, rather than OpenCV's 30 s
+_RECONNECT_S = 1.0      # Between attempts to open a lost stream again
 _BADGES = {None: "Phần cứng", "model": "Software model, không phải kit", "emu": "Giả lập, không phải kit"}
 
 
@@ -94,9 +96,49 @@ class LiveSource:
         """The newest frame for the window, leaving it for read()."""
         return self._newest
 
+    @property
+    def reconnecting(self) -> bool:
+        """True while a lost network stream is being opened again: the newest frame is then old."""
+        return getattr(self._capture, "down", False)
+
     def close(self) -> None:
         self._running = False
+        getattr(self._capture, "stop", lambda: None)()  # A stream waiting to reconnect lets go at once
         self._thread.join(timeout=2.0)
+        self._capture.release()
+
+
+class StreamCapture:
+    """An IP camera that opens itself again when its stream drops, until stopped."""
+
+    def __init__(self, url: str, capture: "cv2.VideoCapture"):
+        self._url, self._capture = url, capture
+        self._stopped = threading.Event()
+        self.down = False
+        self.lost = 0  # Times the stream dropped
+
+    def read(self) -> Tuple[bool, Optional[np.ndarray]]:
+        while not self._stopped.is_set():
+            ok, frame = self._capture.read()
+            if ok:
+                if self.down:
+                    self.down = False
+                    run_log.event("camera", f"kết nối lại luồng {shown(self._url)} sau lần mất thứ {self.lost}")
+                return ok, frame
+            if not self.down:
+                self.down, self.lost = True, self.lost + 1
+                run_log.event("camera", f"mất luồng {shown(self._url)} (lần {self.lost}), đang kết nối lại")
+            self._capture.release()
+            if self._stopped.wait(_RECONNECT_S):
+                break
+            self._capture = open_capture(self._url)
+        return False, None
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    def release(self) -> None:
+        self._stopped.set()
         self._capture.release()
 
 
@@ -125,7 +167,7 @@ class FileSource:
 
 def is_stream(source: Optional[str]) -> bool:
     """An rtsp:// or http:// URL is a camera on the network, live like a webcam, not a file to replay."""
-    return bool(source) and "://" in source
+    return isinstance(source, str) and "://" in source
 
 
 def shown(source: Optional[str]) -> Optional[str]:
@@ -133,14 +175,22 @@ def shown(source: Optional[str]) -> Optional[str]:
     return re.sub(r"://([^:/@]*):[^@/]*@", r"://\1:***@", source) if source else source
 
 
+def open_capture(source) -> "cv2.VideoCapture":
+    if not is_stream(source):
+        return cv2.VideoCapture(source)
+    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")  # UDP over WiFi tears frames
+    return cv2.VideoCapture(source, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, _STREAM_TIMEOUT_MS,
+                                                     cv2.CAP_PROP_READ_TIMEOUT_MSEC, _STREAM_TIMEOUT_MS])
+
+
 def open_source(source: Optional[str], index: int, realtime: bool = False, loop: bool = False, limit: float = 0.0):
-    if is_stream(source):
-        os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")  # UDP over WiFi tears frames
-    capture = cv2.VideoCapture(source if source else index)
+    capture = open_capture(source if source else index)
     if not capture.isOpened():
         raise OSError(f"Cannot open {'video ' + shown(source) if source else f'camera {index}'}")
     fps = capture.get(cv2.CAP_PROP_FPS) or _DEFAULT_FPS
-    if not source or is_stream(source):
+    if is_stream(source):
+        return LiveSource(StreamCapture(source, capture), fps, limit)
+    if not source:
         return LiveSource(capture, fps, limit)
     replay = ReplayCapture(capture, realtime, loop)
     return LiveSource(replay, fps, limit) if realtime else FileSource(replay)

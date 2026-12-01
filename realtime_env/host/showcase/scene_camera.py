@@ -256,7 +256,16 @@ class CameraScene:
             self._end_stream()  # Raises what stopped the stream
             raise OSError("Nguồn hình đã dừng")
         picture = self._view.compose(self._source.peek(), self.stats, stream.dropped, stream.backlog())
-        return np.vstack([picture, self._metrics_strip(picture.shape[1])])
+        return self._mark_lost(np.vstack([picture, self._metrics_strip(picture.shape[1])]))
+
+    def _mark_lost(self, canvas: np.ndarray) -> np.ndarray:
+        """Says on screen that the IP camera's stream dropped and is reconnecting, so a frozen frame is explained."""
+        if not getattr(self._source, "reconnecting", False):
+            return canvas
+        layer = Image.fromarray(canvas)
+        ImageDraw.Draw(layer).text((canvas.shape[1] // 2, 9), "Mất luồng camera, đang kết nối lại...",
+                                   font=self._fonts[19], fill=_BAD, anchor="ma")  # The header's free middle
+        return np.asarray(layer)
 
     def _numbers(self) -> str:
         rate = self.stats.recent(_RECENT_S).mbps * 1e6
@@ -315,4 +324,4 @@ class CameraScene:
             canvas[top:top + self._panel[1], self._left(index):self._left(index) + self._panel[0]] = panel
         left = self._left(1)
         cv2.rectangle(canvas, (left, top), (left + self._panel[0] - 1, top + self._panel[1] - 1), _BAD, 3)
-        return canvas
+        return self._mark_lost(canvas)

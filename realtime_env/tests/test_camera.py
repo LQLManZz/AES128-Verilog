@@ -397,3 +397,43 @@ def test_network_stream_is_a_live_camera(video):
         source.close()
     finally:
         server.shutdown()
+
+
+class DroppingStream:
+    """One connection to an IP camera: the reads it was given, then nothing, as when WiFi drops."""
+
+    def __init__(self, reads):
+        self._reads = list(reads)
+        self.released = 0
+
+    def read(self):
+        return self._reads.pop(0) if self._reads else (False, None)
+
+    def release(self):
+        self.released += 1
+
+
+def test_stream_reconnects_after_a_drop(monkeypatch):
+    frame = np.full((2, 2, 3), 9, dtype=np.uint8)
+    first = DroppingStream([(True, frame), (False, None)])
+    second = DroppingStream([(True, frame)])
+    opened = []
+    monkeypatch.setattr(camera, "_RECONNECT_S", 0.01)
+    monkeypatch.setattr(camera, "open_capture", lambda url: opened.append(url) or second)
+    capture = camera.StreamCapture("rtsp://admin:x@cam/live", first)
+    assert capture.read()[0]
+    assert capture.read()[0] and capture.lost == 1 and not capture.down
+    assert opened == ["rtsp://admin:x@cam/live"] and first.released == 1
+
+
+def test_stream_stops_while_reconnecting(monkeypatch):
+    monkeypatch.setattr(camera, "open_capture", lambda url: DroppingStream([]))  # The camera stays away
+    capture = camera.StreamCapture("rtsp://cam/live", DroppingStream([]))
+    source = camera.LiveSource(capture)
+    deadline = time.perf_counter() + 2.0
+    while not source.reconnecting and time.perf_counter() < deadline:
+        time.sleep(0.01)
+    assert source.reconnecting
+    started = time.perf_counter()
+    source.close()
+    assert time.perf_counter() - started < 0.5 and not source._thread.is_alive()
