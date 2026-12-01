@@ -97,7 +97,7 @@ Tốc độ trên là đoạn tới FPGA với host lý tưởng. Với `fx2`, g
 | `raw --data` | Đúng một message GCM từ giá trị bạn đưa, tối đa 240 byte. `--op decrypt --tag <hex>` để giải mã có `VERIFY` |
 | `raw --file` | File nhị phân bất kỳ: chia chunk, mã hoá, giải mã, so từng byte |
 | `image` | Ảnh hoặc thư mục ảnh, gửi nguyên pixel nên không mất dữ liệu. Giữ kích thước gốc của ảnh, `--size WxH` để đổi. In từng bước và lưu `console_<link>.png`. `--mono` giữ key, IV và AAD cố định, xem mục dưới |
-| `camera` | PC nén H.264, FPGA mã hoá, PC giải mã và giải nén. `--quality` 1..100, mặc định 70 (CRF 23). `--fpga-decrypt` cho FPGA giải mã và kiểm tag, gấp đôi dữ liệu trên đường truyền. `--fps N` gửi tối đa N khung mỗi giây. Với `--advanced`: `--codec jpeg` dùng JPEG như trước, `--source <video>` thay camera |
+| `camera` | PC nén H.264, FPGA mã hoá, PC giải mã và giải nén. `--quality` 1..100, mặc định 70 (CRF 23). `--fpga-decrypt` cho FPGA giải mã và kiểm tag, gấp đôi dữ liệu trên đường truyền. `--fps N` gửi tối đa N khung mỗi giây. Với `--advanced`: `--codec jpeg` dùng JPEG như trước, `--source <video>` thay camera, hoặc `--source rtsp://...` lấy camera IP qua mạng |
 | `selftest` | Chỉ với `--advanced`. Chạy các vector NIST qua đường truyền đang chọn, `--aes 128` hoặc `256` |
 
 ### Console của chế độ ảnh
@@ -167,6 +167,7 @@ Cửa sổ demo "IP bảo mật trong đời sống": cảnh camera gia đình, 
 ```bash
 python realtime_env/main.py showcase
 python realtime_env/main.py --advanced showcase --sim emu --source clip.mp4
+python realtime_env/main.py --advanced showcase --source "rtsp://admin:<safety code>@<IP>:554/cam/realmonitor?channel=1&subtype=1"
 ```
 
 Hoặc chọn `4 Showcase` trong menu. `--sim model` chạy không cần kit; `--sim emu` và `--source <video>` (khi không có webcam) cần `--advanced`; `--sim rtl` bị từ chối vì showcase cần thời gian thực.

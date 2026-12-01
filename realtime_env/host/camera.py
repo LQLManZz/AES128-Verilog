@@ -1,6 +1,8 @@
 """Realtime camera: the PC compresses JPEG, the IP encrypts, and the frame comes back verified."""
 
 import bisect
+import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -121,12 +123,24 @@ class FileSource:
         self._capture.release()
 
 
+def is_stream(source: Optional[str]) -> bool:
+    """An rtsp:// or http:// URL is a camera on the network, live like a webcam, not a file to replay."""
+    return bool(source) and "://" in source
+
+
+def shown(source: Optional[str]) -> Optional[str]:
+    """The source with any password in the URL hidden, for the screen and the log."""
+    return re.sub(r"://([^:/@]*):[^@/]*@", r"://\1:***@", source) if source else source
+
+
 def open_source(source: Optional[str], index: int, realtime: bool = False, loop: bool = False, limit: float = 0.0):
+    if is_stream(source):
+        os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")  # UDP over WiFi tears frames
     capture = cv2.VideoCapture(source if source else index)
     if not capture.isOpened():
-        raise OSError(f"Cannot open {'video ' + source if source else f'camera {index}'}")
+        raise OSError(f"Cannot open {'video ' + shown(source) if source else f'camera {index}'}")
     fps = capture.get(cv2.CAP_PROP_FPS) or _DEFAULT_FPS
-    if not source:
+    if not source or is_stream(source):
         return LiveSource(capture, fps, limit)
     replay = ReplayCapture(capture, realtime, loop)
     return LiveSource(replay, fps, limit) if realtime else FileSource(replay)
@@ -480,7 +494,7 @@ def describe_work(args) -> str:
 
 
 def source_name(args) -> str:
-    if not args.source:
+    if not args.source or is_stream(args.source):
         return "Camera trực tiếp"
     return "Video thời gian thực" if args.realtime else "Video từng khung"
 
@@ -494,7 +508,7 @@ def open_view(args, title: str, source) -> camera_view.View:
 def run(args, secrets, channel, report: console.Report) -> int:
     source = open_source(args.source, args.camera_index, args.realtime, args.loop, args.fps)
     rate = f", {source.fps:.1f} fps" if getattr(source, "fps", 0) else ""
-    run_log.event("camera", f"{source_name(args)}: {args.source or f'camera {args.camera_index}'}{rate}")
+    run_log.event("camera", f"{source_name(args)}: {shown(args.source) or f'camera {args.camera_index}'}{rate}")
     where = describe_work(args)
     wanted = getattr(args, "codec", "jpeg")
     report.section("CAMERA", where)

@@ -371,3 +371,29 @@ def test_a_copy_from_the_tap_keeps_its_own_wire_and_decrypted_lists(video):
 
     process_hooked(video, tap=tap)
     assert originals and all(len(original.decrypted) == len(original.replies) for original in originals)
+
+
+def test_url_password_is_hidden():
+    url = "rtsp://admin:L2B7KQ@192.168.5.142:554/cam/realmonitor?channel=1&subtype=1"
+    assert camera.shown(url) == "rtsp://admin:***@192.168.5.142:554/cam/realmonitor?channel=1&subtype=1"
+    assert camera.shown("rtsp://192.168.5.142/live") == "rtsp://192.168.5.142/live"
+    assert camera.shown("clip.mp4") == "clip.mp4" and camera.shown(None) is None
+
+
+def test_network_stream_is_a_live_camera(video):
+    import functools
+    import http.server
+    import threading
+
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(video.parent))
+    handler.log_message = lambda *args: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/{video.name}"
+        assert camera.is_stream(url) and not camera.is_stream(str(video))
+        source = camera.open_source(url, 0, realtime=True, loop=True)
+        assert source.live and source.read() is not None  # Read as it comes, never rewound
+        source.close()
+    finally:
+        server.shutdown()

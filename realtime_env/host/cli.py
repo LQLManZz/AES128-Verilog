@@ -395,7 +395,7 @@ def camera_mode(args: argparse.Namespace) -> int:
         raise ValueError("--loop with --no-window would never end: give --frames")
     if args.fps < 0:
         raise ValueError("--fps cannot be negative")
-    if args.fps and args.source and not args.realtime:
+    if args.fps and args.source and not args.realtime and not camera.is_stream(args.source):
         raise ValueError("--fps limits a live source: add --realtime to replay the video")
     report = console.Report()
     secrets = read_secrets(args, report)
