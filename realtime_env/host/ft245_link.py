@@ -5,6 +5,7 @@ Both modes need the FT232H EEPROM set to "245 FIFO" and ACBUS5/6 left tristate (
 Windows the WinUSB driver (Zadig), as for spi30. See docs/ft232h_interfaces.md.
 """
 
+import os
 import threading
 import time
 from typing import Optional, Tuple
@@ -105,13 +106,30 @@ class Ft245Link:
             self._ftdi.close()
 
 
+def use_bundled_libusb() -> None:
+    """pyftdi asks pyusb for libusb-1.0.dll by name, which Windows does not have: point it at libusb-package's."""
+    try:
+        import libusb_package
+    except ImportError:
+        return
+    path = libusb_package.get_library_path()
+    if path and str(path.parent) not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = str(path.parent) + os.pathsep + os.environ.get("PATH", "")
+
+
 def open_link(url: str = "ftdi://ftdi:232h/1", sync: bool = True, timeout: float = 3.0) -> Ft245Link:
     try:
         from pyftdi.ftdi import Ftdi
     except ImportError as error:
         raise OSError("pyftdi is not installed: pip install pyftdi") from error
+    from pyftdi.usbtools import UsbToolsError
+    use_bundled_libusb()
     ftdi = Ftdi()
-    ftdi.open_from_url(url)
+    try:
+        ftdi.open_from_url(url)
+    except UsbToolsError as error:  # Not an OSError: the CLI would print a traceback
+        raise OSError(f"{error}. Cắm FT232H, rồi dùng Zadig cài WinUSB cho nó (0403:6014): "
+                      "driver COM của FTDI giữ nó khỏi libusb") from error
     try:
         return Ft245Link(ftdi, sync, timeout)
     except BaseException:
