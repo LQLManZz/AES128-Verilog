@@ -5,6 +5,7 @@ from PIL import Image
 
 from host import gcm_model, image_io, links, packet_file, run_log
 from host.cli import main
+from host.protocol import RESP_AUTH_TAG
 
 KEY = "00112233445566778899aabbccddeeff" * 2
 KEY_128 = "00112233445566778899aabbccddeeff"
@@ -148,6 +149,28 @@ def test_raw_decrypt_checks_the_tag_in_the_ip(tmp_path, capsys):
     assert "PASS" in capsys.readouterr().out
     assert main(["--advanced", *common, "--tag", "00" * 16]) == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def test_raw_message_shows_the_golden_model_next_to_the_link(tmp_path, capsys):
+    assert run_raw(tmp_path, "--data", "00" * 16) == 0
+    text = capsys.readouterr().out
+    assert "GOLDEN" in text
+    assert "data OK tag OK -> MATCH" in text
+
+
+def test_raw_message_that_differs_from_the_golden_model_fails_and_says_where(monkeypatch, tmp_path, capsys):
+    real_exchange = links.ModelChannel.exchange
+
+    def wrong_tag(self, packets, name="", on_chunk=None):
+        result = real_exchange(self, packets, name)
+        responses = [(cmd, bytes([payload[0] ^ 1]) + payload[1:] if cmd == RESP_AUTH_TAG else payload)
+                     for cmd, payload in result.responses]
+        return links.Exchange(responses, result.elapsed_s)
+
+    monkeypatch.setattr(links.ModelChannel, "exchange", wrong_tag)
+    monkeypatch.setattr(links.ModelChannel, "is_model", False)
+    assert run_raw(tmp_path, "--data", "00" * 32) == 1
+    assert "MISMATCH (tag)" in capsys.readouterr().out
 
 
 def test_raw_decrypt_needs_a_tag(tmp_path, capsys):

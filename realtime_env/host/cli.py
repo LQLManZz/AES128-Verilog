@@ -94,8 +94,9 @@ def link_options(args: argparse.Namespace) -> links.Options:
     return links.Options(args.window, args.port, args.timeout, args.ftdi_url, args.fx2_id)
 
 
-def answer_stream(packets: List[Packet], name: str, channel, report: console.Report) -> List[Packet]:
-    """Runs a stream through the channel, reporting the speed and checking it against the model."""
+def answer_stream(packets: List[Packet], name: str, channel, report: console.Report,
+                  check: bool = True) -> List[Packet]:
+    """Runs a stream through the channel, reporting the speed and, with `check`, raising if the model disagrees."""
     report.field("Nguồn", channel.label, "dim")
     result = channel.exchange(packets, name)
     payload = sum(len(message.data) for message in framing.split_tx(packets)[1])
@@ -105,7 +106,7 @@ def answer_stream(packets: List[Packet], name: str, channel, report: console.Rep
     run_log.event("link", f"{name}: {len(packets)} gói, tx {framing.wire_bytes(packets)} B, "
                           f"rx {framing.wire_bytes(result.responses)} B, {result.elapsed_s * 1e3:.2f} ms, "
                           f"{rate:.3f} MB/s payload")
-    if not channel.is_model:
+    if check and not channel.is_model:
         differences = links.compare_with_model(packets, result.responses)
         if differences:
             for line in differences[:links.MAX_REPORTED_DIFFERENCES]:
@@ -317,7 +318,7 @@ def raw_message(args: argparse.Namespace, secrets: Secrets, channel, report: con
     if decrypt:
         report.field("TAG-REF", tag.hex())
     packets = raw_packets(secrets, padded, tag, decrypt)
-    reply = framing.split_rx(answer_stream(packets, "raw", channel, report))[0]
+    reply = framing.split_rx(answer_stream(packets, "raw", channel, report, check=False))[0]
     if decrypt:
         tagcheck.log_decrypt("RAW decrypt", [tag], [reply])
     else:
@@ -326,8 +327,25 @@ def raw_message(args: argparse.Namespace, secrets: Secrets, channel, report: con
     report.field("TAG", reply.tag.hex())
     if decrypt:
         report.field("VERIFY", "PASS" if reply.verified else "FAIL", "pass" if reply.verified else "fail")
-        return 0 if reply.verified else 1
-    return 0
+    matched = report_golden(packets, reply, channel, report)
+    return 0 if matched and (reply.verified or not decrypt) else 1
+
+
+def report_golden(packets: List[Packet], reply: framing.Reply, channel, report: console.Report) -> bool:
+    """Puts the golden model's answer under the link's, field by field. True when every field matches."""
+    golden = framing.split_rx(gcm_model.simulate(packets))[0]
+    report.section("GOLDEN", "gcm_model, NIST SP 800-38D" + (" (nguồn cũng là model)" if channel.is_model else ""))
+    report.field("Kết quả", console.grouped(golden.data) if golden.data else "(model không xuất dữ liệu)")
+    report.field("TAG", golden.tag.hex())
+    checks = [("data", reply.data == golden.data), ("tag", reply.tag == golden.tag)]
+    if golden.verified is not None:
+        checks.append(("verify", reply.verified == golden.verified))
+    differs = [name for name, same in checks if not same]
+    verdict = "MATCH" if not differs else f"MISMATCH ({', '.join(differs)})"
+    report.field("ĐỐI CHIẾU", " ".join(f"{name} {'OK' if same else 'SAI'}" for name, same in checks) + f" -> {verdict}",
+                 "fail" if differs else "pass")
+    run_log.event("golden", f"raw: {verdict}")
+    return not differs
 
 
 def raw_file(args: argparse.Namespace, secrets: Secrets, channel, report: console.Report) -> int:
