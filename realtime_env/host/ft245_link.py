@@ -15,6 +15,7 @@ CHUNK_BYTES = 1 << 16
 LATENCY_MS = 1          # Short packets the FPGA did not flush with SIWU# wait at most this long
 SETTLE_S = 0.02         # Sync: the CLKOUT watchdog resets the engine. Async: its parser times out (10 ms)
 DRAIN_READS = 20
+DRIVER_HINT = "Cắm FT232H, rồi dùng Zadig cài WinUSB cho nó (0403:6014): driver COM của FTDI giữ nó khỏi libusb"
 
 
 class Ft245Link:
@@ -128,8 +129,7 @@ def open_link(url: str = "ftdi://ftdi:232h/1", sync: bool = True, timeout: float
     try:
         ftdi.open_from_url(url)
     except UsbToolsError as error:  # Not an OSError: the CLI would print a traceback
-        raise OSError(f"{error}. Cắm FT232H, rồi dùng Zadig cài WinUSB cho nó (0403:6014): "
-                      "driver COM của FTDI giữ nó khỏi libusb") from error
+        raise OSError(f"{error}. {DRIVER_HINT}") from error
     try:
         return Ft245Link(ftdi, sync, timeout)
     except BaseException:

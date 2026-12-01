@@ -143,3 +143,15 @@ def test_ft232h_link_needs_pyftdi(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "pyftdi.spi", None)
     with pytest.raises(OSError, match="pyftdi"):
         spi_link.Ft232hLink("ftdi://ftdi:232h/1", 15_000_000)
+
+
+def test_ft232h_link_without_the_device_is_an_os_error(monkeypatch):
+    spi = pytest.importorskip("pyftdi.spi")
+    from pyftdi.usbtools import UsbToolsError
+
+    def no_device(self, url, **kwargs):
+        raise UsbToolsError(f"No USB device matches URL {url}")
+
+    monkeypatch.setattr(spi.SpiController, "configure", no_device)
+    with pytest.raises(OSError, match="Zadig"):
+        spi_link.Ft232hLink("ftdi://ftdi:232h/1", 15_000_000)

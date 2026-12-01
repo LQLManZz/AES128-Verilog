@@ -19,10 +19,14 @@ class Ft232hLink:
             from pyftdi.spi import SpiController
         except ImportError as error:
             raise OSError("pyftdi is not installed: pip install pyftdi") from error
-        from .ft245_link import use_bundled_libusb
+        from pyftdi.usbtools import UsbToolsError
+        from .ft245_link import DRIVER_HINT, use_bundled_libusb
         use_bundled_libusb()
         self._controller = SpiController()
-        self._controller.configure(url)
+        try:
+            self._controller.configure(url)
+        except UsbToolsError as error:  # Not an OSError: the CLI would print a traceback
+            raise OSError(f"{error}. {DRIVER_HINT}") from error
         self._port = self._controller.get_port(cs=0, freq=frequency, mode=0)
 
     def exchange(self, frame: bytes) -> bytes:
