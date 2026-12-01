@@ -2,7 +2,6 @@
 
 import bisect
 import os
-import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -172,7 +171,7 @@ def is_stream(source: Optional[str]) -> bool:
 
 def shown(source: Optional[str]) -> Optional[str]:
     """The source with any password in the URL hidden, for the screen and the log."""
-    return re.sub(r"://([^:/@]*):[^@/]*@", r"://\1:***@", source) if source else source
+    return run_log.hide_passwords(source) if source else source
 
 
 def open_capture(source) -> "cv2.VideoCapture":

@@ -8,6 +8,7 @@ The key is written in full, as asked for the demo: never share a log made with a
 """
 
 import csv
+import re
 import threading
 import time
 import traceback
@@ -20,6 +21,12 @@ FRAME_COLUMNS = ("frame", "type", "t_capture_s", "encoded_bytes", "chunks", "tx_
 KEY_WARNING = "# Cảnh báo: file này ghi key ở dạng rõ. Không chia sẻ log của một key thật."
 
 _active: Optional["RunLog"] = None
+_URL_PASSWORD = re.compile(r"://([^:/@\s]*):[^@/\s]*@")  # rtsp://admin:<safety code>@camera
+
+
+def hide_passwords(text: str) -> str:
+    """Any password in a URL as ***: a camera's safety code stays out of the log and off the screen."""
+    return _URL_PASSWORD.sub(r"://\1:***@", text)
 
 
 class RunLog:
@@ -48,7 +55,7 @@ class RunLog:
         stamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
         with self._lock:
             if not self._file.closed:
-                self._file.write(f"{stamp} {kind:<7} {topic:<8} {text}\n")
+                self._file.write(f"{stamp} {kind:<7} {topic:<8} {hide_passwords(text)}\n")
 
     def row(self, values: Dict[str, object]) -> None:
         with self._lock:

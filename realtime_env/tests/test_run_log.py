@@ -72,3 +72,11 @@ def test_the_camera_writes_a_csv_row_per_frame(logs_in_tmp, tmp_path):
     assert all(row["tag"] == "PASS" and int(row["tx_bytes"]) > int(row["encoded_bytes"]) for row in rows)
     text = only_log(logs_in_tmp, "*_camera_uart12m.log").read_text(encoding="utf-8")
     assert text.count("FRAME") == 5 and "EVENT   camera" in text and "EVENT   stop" in text
+
+
+def test_log_hides_a_camera_password(tmp_path):
+    log = run_log.start(tmp_path, "showcase", "uart12m")
+    run_log.info("start", "main.py showcase --source rtsp://admin:L2B7KQ@192.168.5.142:554/cam/realmonitor?channel=1")
+    run_log.finish()
+    text = log.path.read_text(encoding="utf-8")
+    assert "L2B7KQ" not in text and "rtsp://admin:***@192.168.5.142:554/cam/realmonitor?channel=1" in text
