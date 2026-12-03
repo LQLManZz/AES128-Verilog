@@ -144,9 +144,9 @@ def test_the_ip_decrypts_are_counted_as_well(video):
 
 def test_the_strip_writes_decimals_the_vietnamese_way(video):
     scene = make_scene(video)
-    scene.stats.record(1.0, 600_000)
+    scene.stats.record(1.0, 600_000, link_mbps=2.345)
     text = scene._numbers()
-    assert "% của 1,2 MB/s" in text and "." not in text.replace("1,2 MB/s", "")
+    assert "Link 2,35 MB/s" in text and "." not in text
 
 
 def test_attack_verdicts_go_to_the_run_log(video, tmp_path):

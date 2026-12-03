@@ -226,6 +226,7 @@ class Stats:
     waiting: int = 0  # Frames that passed their tag but came while the decoder waited for a key frame
     refused: int = 0  # Frames that passed their tag but `accept` refused, such as a replay
     marks: List[Tuple[float, float, int]] = field(default_factory=list)  # (finished, ms, tx bytes). Only ever appended, so the window reads it unlocked
+    last_link_mbps: Optional[float] = None
     display_delay_s: Optional[float] = None  # Set by the window: how far the shown frame lags the camera
 
     ended: float = 0.0  # Set with the last frame: the window may go on showing what it holds
@@ -253,7 +254,9 @@ class Stats:
     def rtt_percentile(self, percent: int) -> float:
         return float(np.percentile(self.round_trips_ms, percent)) if self.marks else 0.0
 
-    def record(self, milliseconds: float, sent_bytes: int = 0) -> None:
+    def record(self, milliseconds: float, sent_bytes: int = 0, link_mbps: Optional[float] = None) -> None:
+        if link_mbps is not None:
+            self.last_link_mbps = link_mbps
         self.marks.append((time.perf_counter(), milliseconds, sent_bytes))
 
     def recent(self, seconds: float) -> Recent:
@@ -446,7 +449,8 @@ class FrameStream:
                 picture = self._decoder.decode(restored)
                 decode_ms = (time.perf_counter() - started) * 1e3
             latency_ms = (time.perf_counter() - frame.captured_at) * 1e3
-            stats.record(latency_ms, encrypted.wire[0])
+            link_mbps = encrypted.wire[0] / (encrypted.link_ms / 1e3) / 1e6 if encrypted.link_ms > 0 else None
+            stats.record(latency_ms, encrypted.wire[0], link_mbps)
             stats.frames += 1
             stats.frame_bytes += len(frame.data)
             self._log_frame(encrypted, layout, tag, decode_ms, latency_ms)

@@ -274,16 +274,17 @@ class CameraScene:
         return np.asarray(layer)
 
     def _numbers(self) -> str:
-        rate = self.stats.recent(_RECENT_S).mbps * 1e6
+        speed_mbps = self.stats.last_link_mbps
+        if speed_mbps is None:
+            speed_mbps = self.stats.recent(_RECENT_S).mbps
         blocked = self._counters.blocked_snapshot()
-        link = metrics.percent_of(rate, metrics.UART_BYTES_PER_S)
         flip, replay, inject = blocked.get("flip", 0), blocked.get("replay", 0), blocked.get("inject", 0)
         if flip or replay or inject or self._net.remote:
             block_text = f"Chặn: lật {flip}, phát lại {replay}, giả {inject}" + (
                 f", máy giữa {self._net_blocked}" if self._net.remote else "")
         else:
             block_text = "Chặn: 0"
-        return (f"Link {metrics.vn(link, 1)}% của 1,2 MB/s · {block_text} · "
+        return (f"Link {metrics.vn(speed_mbps, 2)} MB/s · {block_text} · "
                 f"Khớp chuẩn: {self._counters.matched}/{self._counters.checked}")
 
     def _metrics_strip(self, width: int) -> np.ndarray:
