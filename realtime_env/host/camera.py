@@ -25,7 +25,7 @@ _STAT_PERIOD_S = 1.0    # A STAT line in the log this often
 _DEFAULT_FPS = 30       # What a camera means when it reports 0
 _STREAM_TIMEOUT_MS = 5000  # An IP camera silent this long is lost, rather than OpenCV's 30 s
 _RECONNECT_S = 1.0      # Between attempts to open a lost stream again
-_BADGES = {None: "Phần cứng", "model": "Software model, không phải kit", "emu": "Giả lập, không phải kit"}
+_BADGES = {None: "FPGA", "model": "SIM", "emu": "EMU"}
 
 
 class ReplayCapture:
@@ -579,9 +579,10 @@ def run(args, secrets, channel, report: console.Report) -> int:
         if args.no_window:
             stream = process_frames(args, secrets, channel, source, stats, lambda result: None)
         else:
-            link = LINKS[args.link].label if args.link in LINKS else args.link
             coding = {"h264": "H.264"}.get(wanted, wanted.upper())
-            title = " · ".join((link, f"AES-{len(secrets.key) * 8}", coding, where))
+            src_tag = "SIM" if args.sim else "FPGA"
+            direction = f"{src_tag}→{src_tag if args.fpga_decrypt else 'PC'}"
+            title = " · ".join((args.link, f"AES-{len(secrets.key) * 8}", coding, direction))
             stream = run_with_window(args, secrets, channel, source, stats, open_view(args, title, source))
         used = stream.encoder.name
         if stream.codec_note:

@@ -31,7 +31,7 @@ LOCKED_COMMANDS = ("selftest", "sample")
 # Everything the plain menu can ask for. Any other option needs --advanced
 OPEN_OPTIONS = {"--link", "--sim", "--key", "--iv", "--aad", "-p", "--port", "--size", "--quality",
                 "--fpga-decrypt", "--fps", "--data", "--file", "--op", "--tag", "--control-port",
-                "--relay", "--listen"}
+                "--relay", "--listen", "--scene"}
 OPEN_SIMS = (None, "model")
 LOGGED_COMMANDS = ("raw", "image", "camera", "showcase", "selftest")
 
@@ -157,8 +157,8 @@ def decrypt_and_verify(key: bytes, messages: List[framing.Message], encrypted: L
 
 
 def report_secrets(secrets: Secrets, report: console.Report, mono: bool = False) -> None:
-    report.field("KEY", f"{console.grouped(secrets.key)}   (AES-{len(secrets.key) * 8}, gửi rõ, chỉ dùng key demo)")
-    report.field("IV", f"{console.grouped(secrets.iv)}   (chunk đầu, 32 bit cuối tăng theo chunk)")
+    report.field("KEY", console.grouped(secrets.key))
+    report.field("IV", console.grouped(secrets.iv))
     report.field("AAD", console.grouped(secrets.aad) if secrets.aad else "(không có)")
     if mono:
         report.field("Chế độ", "--mono, key, IV và AAD cố định", "dim")
@@ -334,7 +334,7 @@ def raw_message(args: argparse.Namespace, secrets: Secrets, channel, report: con
 def report_golden(packets: List[Packet], reply: framing.Reply, channel, report: console.Report) -> bool:
     """Puts the golden model's answer under the link's, field by field. True when every field matches."""
     golden = framing.split_rx(gcm_model.simulate(packets))[0]
-    report.section("GOLDEN", "gcm_model, NIST SP 800-38D" + (" (nguồn cũng là model)" if channel.is_model else ""))
+    report.section("GOLDEN", "gcm_model, NIST SP 800-38D")
     report.field("Kết quả", console.grouped(golden.data) if golden.data else "(model không xuất dữ liệu)")
     report.field("TAG", golden.tag.hex())
     checks = [("data", reply.data == golden.data), ("tag", reply.tag == golden.tag)]
@@ -342,7 +342,7 @@ def report_golden(packets: List[Packet], reply: framing.Reply, channel, report: 
         checks.append(("verify", reply.verified == golden.verified))
     differs = [name for name, same in checks if not same]
     verdict = "MATCH" if not differs else f"MISMATCH ({', '.join(differs)})"
-    report.field("ĐỐI CHIẾU", " ".join(f"{name} {'OK' if same else 'SAI'}" for name, same in checks) + f" -> {verdict}",
+    report.field("ĐỐI CHIẾU", " ".join(f"{name} {'OK' if same else 'SAI'}" for name, same in checks) + f" > {verdict}",
                  "fail" if differs else "pass")
     run_log.event("golden", f"raw: {verdict}")
     return not differs
@@ -426,6 +426,19 @@ def camera_mode(args: argparse.Namespace) -> int:
 
 SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", "P2"), ("3", "Cập nhật firmware", "P1"),
                    ("4", "Lưu trữ an toàn", "P0"), ("5", "Cuộc gọi", "P0"))
+SHOWCASE_SCENE_MAP = {"1": 0, "camera": 0, "2": 1, "meter": 1, "3": 2, "firmware": 2, "4": 3, "storage": 3,
+                      "5": 4, "call": 4}
+
+
+def _showcase_subtitle(args: argparse.Namespace, channel) -> str:
+    if args.sim is None:
+        port = getattr(getattr(channel, "_client", None), "port", None)
+        return f"{args.link} · {port} · FPGA" if port else f"{args.link} · FPGA"
+    if args.sim == "model":
+        return f"{args.link} · SIM (model)"
+    if args.sim == "emu":
+        return f"{args.link} · EMU"
+    return f"{args.link} · {channel.label}"
 
 
 def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
@@ -437,7 +450,8 @@ def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
 
     counters = metrics.Counters()  # One set for all scenes, which later tasks give to the scenes that count
     scenes = [shell.Placeholder(*scene) for scene in SHOWCASE_SCENES]
-    scenes[0] = scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters, wire=wire)
+    scenes[0] = scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters, wire=wire,
+                                         link=args.link)
     scenes[1] = scene_meter.MeterScene(channel, counters, wire=wire)
     scenes[2] = scene_firmware.FirmwareScene(channel, counters, wire=wire)
     scenes[3] = scene_storage.StorageScene(channel, counters, lambda: camera.open_source(
@@ -446,6 +460,8 @@ def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
     scenes[4] = scene_call.CallScene(channel, counters, audio, wire=wire)
     size = (shell.WIDTH, shell.SCENE_HEIGHT)
     source = "kit" if args.sim is None else "giả lập"
+    chosen = getattr(args, "scene_opt", None) or getattr(args, "scene", None)
+    initial = SHOWCASE_SCENE_MAP.get(chosen, 0)
 
     def log_summary() -> None:  # So the summary screen can be checked against the events in the log
         for line in screens.summary_lines(counters, source):
@@ -455,7 +471,8 @@ def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
     return shell.Shell(scenes, {
         "0": lambda: screens.draw_lines("Tổng kết", screens.summary_lines(counters, source), size),
         "t": lambda: screens.draw_lines("Phụ lục kỹ thuật", screens.appendix_lines(metrics.load_measurements()), size),
-    }, channel.label, on_error=channel.reset, on_exit=log_summary, control=control)
+    }, _showcase_subtitle(args, channel), on_error=channel.reset, on_exit=log_summary, control=control,
+        initial=initial)
 
 
 def showcase_mode(args: argparse.Namespace) -> int:
@@ -636,6 +653,10 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Live source: send at most N frames per second (default: all the camera gives)")
 
     showcase_cmd = commands.add_parser("showcase", help="Demo window: camera, meter, firmware, storage and call scenes")
+    showcase_cmd.add_argument("scene", nargs="?", choices=list(SHOWCASE_SCENE_MAP), default=None,
+                              help="Optional starting scene: camera|meter|firmware|storage|call or 1..5")
+    showcase_cmd.add_argument("--scene", dest="scene_opt", choices=list(SHOWCASE_SCENE_MAP), default=None,
+                              help="Starting scene (same as positional scene)")
     add_link_options(showcase_cmd)
     showcase_cmd.add_argument("--source", help="Video file instead of the camera")
     showcase_cmd.add_argument("--camera-index", type=int, default=0, help="Camera number (default: 0)")

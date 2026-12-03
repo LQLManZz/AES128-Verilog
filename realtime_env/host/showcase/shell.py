@@ -14,33 +14,35 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import run_log
-from ..camera_view import _BACKGROUND, _BAD, _CARD, _MUTED, _TEXT, _WARN, load_font
+from ..camera_view import (_ACCENT, _BACKGROUND, _BAD, _CARD, _DIVIDER, _GAP, _MUTED, _TEXT, _WARN, load_font)
 from . import control as remote_control
 from . import preflight
 
 WINDOW = "AES-128-GCM showcase"
 WIDTH = 1472              # The width of the camera window at 640x480
 SCENE_HEIGHT = 504        # The height of that window: a placeholder, and the card of a failed scene
-TITLE_HEIGHT = 44
-FOOTER_HEIGHT = 40
+TITLE_HEIGHT = 38
+FOOTER_HEIGHT = 36
 MESSAGE_S = 3.0
 _REDRAW_MS = 30
 _QUIT_KEYS = (ord("q"), ord("Q"), 27)
 _SCENE_ERRORS = (OSError, TimeoutError, ValueError)
-_HINT = "1-5 đổi cảnh   0, T màn phụ   Q thoát"
+_HINT = "1-5 chọn cảnh · 0 Tổng kết · T Phụ lục · Q thoát"
+_SCREEN_HINT = "0 / T đóng màn phụ · 1-5 chọn cảnh · Q thoát"
 _PAD = 14
 
 Screens = Dict[str, Callable[[], np.ndarray]]
 
 
 def _fonts() -> Dict[int, object]:
-    return {size: load_font(size) for size in (15, 19, 34)}
+    return {size: load_font(size) for size in (13, 14, 15, 19, 34)}
 
 
 def _card(height: int, lines: List[Tuple[str, int, tuple]], fonts: Dict[int, object]) -> np.ndarray:
-    """Centered lines of (text, font size, color) on a card the width of the window."""
-    layer = Image.fromarray(np.full((height, WIDTH, 3), _CARD, dtype=np.uint8))
+    """Centered lines of (text, font size, color) on a bordered card inside the background."""
+    layer = Image.fromarray(np.full((height, WIDTH, 3), _BACKGROUND, dtype=np.uint8))
     draw = ImageDraw.Draw(layer)
+    draw.rectangle((_GAP, _GAP, WIDTH - _GAP - 1, height - _GAP - 1), fill=_CARD, outline=_DIVIDER)
     top = (height - sum(size + 14 for _, size, _ in lines)) // 2
     for text, size, color in lines:
         draw.text((WIDTH // 2, top + size // 2), text, font=fonts[size], fill=color, anchor="mm")
@@ -74,14 +76,17 @@ class Placeholder:
 class Shell:
     def __init__(self, scenes: List, screens: Screens, subtitle: str,
                  on_error: Optional[Callable[[], None]] = None, on_exit: Optional[Callable[[], None]] = None,
-                 control=None):
+                 control=None, initial: int = 0):
         self.scenes = scenes
         self._control = control  # A ControlServer: attacks typed on another machine, answered on this thread
         self._on_error, self._on_exit = on_error, on_exit
         self._screens = screens
         self._subtitle = subtitle
         self._fonts = _fonts()
-        self._index = 0
+        self._bold_title = load_font(16, bold=True)
+        self._mono_sub = load_font(13, mono=True)
+        self._initial = initial
+        self._index = initial
         self._running = False   # Whether the current scene has been started and not yet stopped
         self._screen: Optional[str] = None
         self._message = ""
@@ -180,18 +185,44 @@ class Shell:
         else:
             self._screen = None if self._screen == name else name
 
-    def _strip(self, name: str, height: int, parts: List[Tuple[int, str, int, tuple, str]]) -> np.ndarray:
+    def _strip(self, name: str, height: int, parts: List[Tuple[int, str, int, tuple, str]],
+               bg: tuple = _BACKGROUND, top_line: bool = False) -> np.ndarray:
         """Redraws text only when it changed: Pillow is the slow part."""
         key = tuple(parts)
         cached = self._strips.get(name)
         if cached and cached[0] == key:
             return cached[1]
-        layer = Image.fromarray(np.full((height, WIDTH, 3), _BACKGROUND, dtype=np.uint8))
+        layer = Image.fromarray(np.full((height, WIDTH, 3), bg, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
+        if top_line:
+            draw.line((0, 0, WIDTH - 1, 0), fill=_DIVIDER)
         for x, text, size, color, anchor in parts:
             draw.text((x, height // 2), text, font=self._fonts[size], fill=color, anchor=anchor)
         strip = np.asarray(layer)
         self._strips[name] = (key, strip)
+        return strip
+
+    def _title_bar(self) -> np.ndarray:
+        """Minimal header: current scene/screen title on the left, link interface and mode on the right."""
+        if self._screen == "0":
+            title = "Tổng kết"
+        elif self._screen == "t":
+            title = "Phụ lục kỹ thuật"
+        else:
+            title = self.scene.title
+        key = (title, self._subtitle)
+        cached = self._strips.get("title")
+        if cached and cached[0] == key:
+            return cached[1]
+        layer = Image.fromarray(np.full((TITLE_HEIGHT, WIDTH, 3), _CARD, dtype=np.uint8))
+        draw = ImageDraw.Draw(layer)
+        draw.line((0, TITLE_HEIGHT - 1, WIDTH - 1, TITLE_HEIGHT - 1), fill=_DIVIDER)
+        middle = TITLE_HEIGHT // 2
+        draw.text((_PAD, middle), title, font=self._bold_title, fill=_TEXT, anchor="lm")
+        if self._subtitle:
+            draw.text((WIDTH - _PAD, middle), self._subtitle, font=self._mono_sub, fill=_MUTED, anchor="rm")
+        strip = np.asarray(layer)
+        self._strips["title"] = (key, strip)
         return strip
 
     def _body(self) -> np.ndarray:
@@ -210,29 +241,27 @@ class Shell:
                                     ("Bấm số của cảnh để chạy lại", 15, _MUTED)], self._fonts)
 
     def _footer(self) -> np.ndarray:
-        parts = [(_PAD, _HINT, 15, _MUTED, "lm")]
+        hint = _SCREEN_HINT if self._screen is not None else getattr(self.scene, "hints", _HINT)
+        parts = [(_PAD, hint, 13, _MUTED, "lm")]
         note, color = (self._error, _BAD) if self._error else (
-            (self._message, _TEXT) if time.monotonic() < self._message_until else ("", _TEXT))
+            (self._message, _ACCENT) if time.monotonic() < self._message_until else ("", _TEXT))
         if note:
-            parts.append((_PAD + int(self._fonts[15].getlength(_HINT)) + 28, note, 15, color, "lm"))
-        return self._strip("footer", FOOTER_HEIGHT, parts)
+            parts.append((WIDTH - _PAD, note, 13, color, "rm"))
+        return self._strip("footer", FOOTER_HEIGHT, parts, bg=_BACKGROUND, top_line=True)
 
     def compose(self) -> np.ndarray:
         body = self._body()
         if body.shape[1] != WIDTH:
             body = cv2.resize(body, (WIDTH, max(round(body.shape[0] * WIDTH / body.shape[1]), 1)),
                               interpolation=cv2.INTER_AREA)
-        title = self._strip("title", TITLE_HEIGHT, [
-            (_PAD, f"Cảnh {self.scene.key}/{len(self.scenes)}: {self.scene.title}", 19, _TEXT, "lm"),
-            (WIDTH - _PAD, self._subtitle, 15, _MUTED, "rm")])
-        return np.vstack([title, body, self._footer()])
+        return np.vstack([self._title_bar(), body, self._footer()])
 
     def run(self) -> None:
         """Runs on the main thread until q, Esc or the X button."""
         cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
         cv2.resizeWindow(WINDOW, WIDTH, TITLE_HEIGHT + SCENE_HEIGHT + FOOTER_HEIGHT)
         try:
-            self._enter(0)
+            self._enter(self._initial)
             while True:
                 started = time.perf_counter()
                 cv2.imshow(WINDOW, self.compose())

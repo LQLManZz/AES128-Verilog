@@ -19,7 +19,7 @@ _PANEL_HEIGHT = 360
 _GAP = 8
 _HEADER_HEIGHT = 36
 _CAPTION_HEIGHT = 24
-_METRIC_HEIGHT = 32  # One status bar under the panels
+_METRIC_HEIGHT = 36  # One status bar under the panels (36+24+360+8+36+8 = 472)
 _REDRAW_MS = 30         # About a camera's frame rate, drawing included: faster only takes CPU from the link
 _TEXT_PERIOD_S = 0.25   # Redrawing text is the slow part, and numbers that change faster are unreadable
 _FAIL_HOLD_S = 0.5      # One failed frame must stay on screen long enough to be seen
@@ -27,22 +27,31 @@ _RECENT_S = 3.0         # The slowest frame in use takes about 2.2 s, so the num
 _QUIT_KEYS = (ord("q"), 27)
 _CIPHER_TAIL = 24 * 1024  # Ciphertext bytes the middle panel shows: an H.264 frame alone fills only a few cells
 
-_BACKGROUND = (34, 32, 30)
-_CARD = (48, 45, 42)
-_TEXT = (235, 235, 235)
-_MUTED = (170, 165, 160)
-_GOOD = (113, 204, 46)
-_BAD = (74, 75, 226)
-_WARN = (39, 159, 239)
-_FAIL_PANEL = (29, 29, 90)
-_DIVIDER = (72, 68, 64)
+# Minimalism & Swiss Dark design tokens (BGR)
+_BACKGROUND = (18, 13, 11)    # #0B0D12
+_CARD = (33, 24, 20)          # #141821
+_SURFACE = (46, 33, 27)       # #1B212E
+_DIVIDER = (64, 47, 38)       # #262F40
+_TEXT = (252, 250, 248)       # #F8FAFC
+_MUTED = (184, 163, 148)      # #94A3B8
+_ACCENT = (246, 130, 59)      # #3B82F6
+_GOOD = (94, 197, 34)         # #22C55E
+_BAD = (68, 68, 239)          # #EF4444
+_WARN = (11, 158, 245)        # #F59E0B
+_FAIL_PANEL = (21, 18, 42)    # #2A1215
 
 _FONTS = ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf")
 _BOLD_FONTS = ("seguisb.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf")
+_MONO_FONTS = ("consola.ttf", "DejaVuSansMono.ttf")
+_MONO_BOLD_FONTS = ("consolab.ttf", "DejaVuSansMono-Bold.ttf")
 
 
-def load_font(size: int, bold: bool = False):
-    for name in _BOLD_FONTS if bold else _FONTS:
+def load_font(size: int, bold: bool = False, mono: bool = False):
+    if mono:
+        candidates = _MONO_BOLD_FONTS if bold else _MONO_FONTS
+    else:
+        candidates = _BOLD_FONTS if bold else _FONTS
+    for name in candidates:
         try:
             return ImageFont.truetype(name, size)
         except OSError:
@@ -51,52 +60,99 @@ def load_font(size: int, bold: bool = False):
 
 
 @lru_cache(maxsize=None)
-def _font(size: int, bold: bool = False):
-    return load_font(size, bold)
+def _font(size: int, bold: bool = False, mono: bool = False):
+    return load_font(size, bold, mono)
+
+
+def draw_pill(draw: ImageDraw.ImageDraw, left: float, middle: float, text: str, color: tuple,
+              fill: tuple = _SURFACE, size: int = 12, bold: bool = True, mono: bool = False) -> float:
+    """Rounded status chip with crisp 1px border; returns its width in pixels."""
+    font = _font(size, bold, mono)
+    pill_width = draw.textlength(text, font=font) + 18
+    half_h = max(size // 2 + 5, 10)
+    draw.rounded_rectangle((left, middle - half_h, left + pill_width, middle + half_h),
+                           radius=half_h, fill=fill, outline=color)
+    draw.text((left + pill_width / 2, middle), text, font=font, fill=color, anchor="mm")
+    return pill_width
+
+
+def draw_card(draw: ImageDraw.ImageDraw, box: Tuple[int, int, int, int], title: str = "", right: str = "",
+              title_color: tuple = _TEXT, right_color: tuple = _MUTED, header_h: int = 38) -> int:
+    """Elevated Swiss card with 1px hairline border and optional header; returns content top y."""
+    x0, y0, x1, y1 = box
+    draw.rectangle((x0, y0, x1, y1), fill=_CARD, outline=_DIVIDER)
+    if not title and not right:
+        return y0 + 14
+    middle = y0 + header_h // 2
+    if title:
+        draw.text((x0 + 14, middle), title, font=_font(16, True), fill=title_color, anchor="lm")
+    if right:
+        draw.text((x1 - 14, middle), right, font=_font(13), fill=right_color, anchor="rm")
+    draw.line((x0 + 1, y0 + header_h, x1 - 1, y0 + header_h), fill=_DIVIDER)
+    return y0 + header_h + 14
+
+
+def draw_progress_bar(draw: ImageDraw.ImageDraw, left: int, top: int, width: int, height: int,
+                      ratio: float, color: tuple = _ACCENT) -> None:
+    """Sleek rounded progress track with clamped fill."""
+    clamped = max(0.0, min(1.0, ratio))
+    radius = max(height // 2, 2)
+    draw.rounded_rectangle((left, top, left + width, top + height), radius=radius, fill=_SURFACE, outline=_DIVIDER)
+    fill_w = round(width * clamped)
+    if fill_w >= height:
+        draw.rounded_rectangle((left, top, left + fill_w, top + height), radius=radius, fill=color)
+    elif fill_w > 0:
+        draw.rectangle((left + 1, top + 1, left + fill_w, top + height - 1), fill=color)
 
 
 def draw_header(draw: ImageDraw.ImageDraw, width: int, title: str, badge: str = "", subtitle: str = "",
-                right: str = "", title_color=_TEXT) -> None:
-    """Title, then a badge chip or a muted subtitle, and muted context on the right."""
+                right: str = "", title_color=_TEXT, badge_color=_WARN) -> None:
+    """Header strip with card fill, hairline divider, title, semantic pill, and compact right context."""
+    draw.rectangle((0, 0, width - 1, _HEADER_HEIGHT - 1), fill=_CARD)
+    draw.line((0, _HEADER_HEIGHT - 1, width - 1, _HEADER_HEIGHT - 1), fill=_DIVIDER)
     middle = _HEADER_HEIGHT // 2
     left = _GAP + 4
-    draw.text((left, middle), title, font=_font(17, True), fill=title_color, anchor="lm")
-    left += draw.textlength(title, font=_font(17, True)) + 12
+    title_font = _font(16, True)
+    draw.text((left, middle), title, font=title_font, fill=title_color, anchor="lm")
+    left += draw.textlength(title, font=title_font) + 12
     if badge:
-        badge_width = draw.textlength(badge, font=_font(13)) + 18
-        draw.rounded_rectangle((left, middle - 11, left + badge_width, middle + 11), radius=11, outline=_WARN)
-        draw.text((left + 9, middle), badge, font=_font(13), fill=_WARN, anchor="lm")
-        left += badge_width + 12
+        pill_color = _GOOD if badge == "FPGA" else badge_color
+        left += draw_pill(draw, left, middle, badge, pill_color) + 12
     if subtitle:
-        draw.text((left, middle), subtitle, font=_font(14), fill=_MUTED, anchor="lm")
+        draw.text((left, middle), subtitle, font=_font(13), fill=_MUTED, anchor="lm")
     if right:
-        draw.text((width - _GAP - 4, middle), right, font=_font(14), fill=_MUTED, anchor="rm")
+        draw.text((width - _GAP - 4, middle), right, font=_font(13), fill=_MUTED, anchor="rm")
 
 
 def draw_caption(draw: ImageDraw.ImageDraw, left: int, width: int, label: str, detail: str = "",
                  detail_color=_MUTED, label_color=_TEXT) -> None:
-    """A panel's name above its left edge, what it holds now above its right edge."""
+    """A panel's name above its left edge, aligned monospace detail above its right edge."""
     middle = _HEADER_HEIGHT + _CAPTION_HEIGHT // 2
-    draw.text((left, middle), label, font=_font(14), fill=label_color, anchor="lm")
+    draw.text((left, middle), label, font=_font(13, True), fill=label_color, anchor="lm")
     if detail:
-        draw.text((left + width, middle), detail, font=_font(13), fill=detail_color, anchor="rm")
+        draw.text((left + width, middle), detail, font=_font(12, mono=True), fill=detail_color, anchor="rm")
 
 
 def draw_status(draw: ImageDraw.ImageDraw, top: int, width: int, items) -> None:
-    """One bar of (label, value, color) in equal columns, so a changing number never moves its neighbours."""
-    draw.rectangle((_GAP, top, width - _GAP - 1, top + _METRIC_HEIGHT - 1), fill=_CARD)
+    """One bar of (label, value, color) in equal columns with semantic dots and monospace values."""
+    draw.rounded_rectangle((_GAP, top, width - _GAP - 1, top + _METRIC_HEIGHT - 1),
+                           radius=4, fill=_CARD, outline=_DIVIDER)
     middle = top + _METRIC_HEIGHT // 2
     column = (width - 2 * _GAP) / len(items)
     for index, (label, value, color) in enumerate(items):
         left = _GAP + index * column
         if index:
-            draw.line((left, middle - 8, left, middle + 8), fill=_DIVIDER)
-        draw.text((left + 14, middle), label, font=_font(13), fill=_MUTED, anchor="lm")
-        value_left = left + 14 + draw.textlength(label, font=_font(13)) + 8
-        draw.text((value_left, middle), value, font=_font(15, True), fill=color, anchor="lm")
+            draw.line((left, middle - 9, left, middle + 9), fill=_DIVIDER)
+        x = left + 14
+        draw.text((x, middle), label, font=_font(12), fill=_MUTED, anchor="lm")
+        x += draw.textlength(label, font=_font(12)) + 10
+        if color in (_GOOD, _BAD, _WARN):
+            draw.ellipse((x, middle - 3, x + 6, middle + 3), fill=color)
+            x += 12
+        draw.text((x, middle), value, font=_font(14, True, mono=True), fill=color, anchor="lm")
 
 
-COUNTER_NOTE = "IP xác thực IV, so bộ đếm ở host"  # Under a frame `accept` refused
+COUNTER_NOTE = "Bộ đếm cũ · kiểm tra ở host"  # Under a frame `accept` refused
 
 
 @dataclass
@@ -175,7 +231,7 @@ class View:
         self._metrics_top = self._panels_top + _PANEL_HEIGHT + _GAP
         height = self._metrics_top + _METRIC_HEIGHT + _GAP
         self.canvas = np.full((height, self._width, 3), _BACKGROUND, dtype=np.uint8)
-        self._fonts = {size: load_font(size) for size in (15, 19, 34)}
+        self._fonts = {size: load_font(size) for size in (13, 14, 15, 19, 32, 34)}
 
         self._playback = Playback(period_s)
         self._shown: Optional[FrameResult] = None
@@ -235,41 +291,47 @@ class View:
         self._filled = max(self._filled, backlog.waiting)  # The queue shrinks once sending starts
         panel = self._empty_panel()
         middle = (self._panel[0] // 2, self._panel[1] // 2)
-        self._write(panel, middle, f"Đang đệm {min(self._filled, backlog.preroll)}/{backlog.preroll}", 19, _MUTED, "mm")
+        filled = min(self._filled, backlog.preroll)
+        ratio = filled / max(backlog.preroll, 1)
+        bar_w = min(200, max(self._panel[0] - 40, 20))
+        layer = Image.fromarray(panel)
+        draw_progress_bar(ImageDraw.Draw(layer), middle[0] - bar_w // 2, middle[1] + 12, bar_w, 8, ratio, _ACCENT)
+        panel[:] = np.asarray(layer)
+        self._write(panel, (middle[0], middle[1] - 12), f"Đang đệm {filled}/{backlog.preroll}", 15, _MUTED, "mm")
         return panel
 
     def _third_panel(self, now: float) -> Tuple[np.ndarray, tuple]:
         if now >= self._failed_until and self._plain is not None:
-            return self._plain, _GOOD if self._shown else _CARD
+            return self._plain, _GOOD if self._shown else _DIVIDER
         panel = np.full((self._panel[1], self._panel[0], 3), _FAIL_PANEL, dtype=np.uint8)
         middle = (self._panel[0] // 2, self._panel[1] // 2)
         waiting = self._waiting and now >= self._failed_until
         # The IP refuses a bad tag (TAG FAIL); a replay has a good tag and only the host's counter check stops it
         by_counter = self._failed_by_counter and not waiting
-        self._write(panel, (middle[0], middle[1] - 22), "BỊ CHẶN" if by_counter else "TAG FAIL", 34, _TEXT, "mm")
+        self._write(panel, (middle[0], middle[1] - 22), "BỊ CHẶN" if by_counter else "TAG FAIL", 32, _TEXT, "mm")
         detail = "chờ khung I" if waiting else (self._failed_reason or "không xuất plaintext")
-        self._write(panel, (middle[0], middle[1] + 20), f"Khung {self._failed_number}: {detail}", 15, _TEXT, "mm")
+        self._write(panel, (middle[0], middle[1] + 18), f"Khung {self._failed_number}: {detail}", 14, _TEXT, "mm")
         if by_counter:
-            self._write(panel, (middle[0], middle[1] + 44), COUNTER_NOTE, 15, _TEXT, "mm")
+            self._write(panel, (middle[0], middle[1] + 42), COUNTER_NOTE, 13, _MUTED, "mm")
         return panel, _BAD
 
     def _captions(self, dropped: int) -> Tuple[Tuple[str, str], ...]:
         """(name, what it holds now) for each panel; the details wait for the first frame."""
-        heads = self._labels or (self._source_name, "Ciphertext", "Sau giải mã")
-        first = f"bỏ {dropped} khung" if dropped else ""
+        heads = self._labels or (self._source_name, "Ciphertext", "Giải mã")
+        first = f"bỏ {dropped}" if dropped else ""
         if self._shown is None:
             return (heads[0], first), (heads[1], ""), (heads[2], "")
         kind = "I" if self._shown.key_frame else "P"
         size_kb = len(self._shown.cipher) / 1024
-        delay = "" if self._delay_s is None else f" · trễ {self._delay_s:.2f} s"
-        return ((heads[0], first), (heads[1], f"khung {self._last_number} ({kind}) · {size_kb:.1f} KB"),
-                (heads[2], f"khung {self._last_number}{delay}"))
+        delay = "" if self._delay_s is None else f" · {self._delay_s:.2f}s"
+        return ((heads[0], first), (heads[1], f"#{self._last_number} ({kind}) · {size_kb:.1f} KB"),
+                (heads[2], f"#{self._last_number}{delay}"))
 
     def _draw_text(self, stats, dropped: int, backlog: Optional[Backlog]) -> None:
         stats.display_delay_s = self._delay_s
         layer = Image.new("RGB", (self._width, self._panels_top), _BACKGROUND)
         draw = ImageDraw.Draw(layer)
-        draw_header(draw, self._width, "AES-GCM realtime", badge=self._badge, right=self._title)
+        draw_header(draw, self._width, "AES-GCM", badge=self._badge, right=self._title)
         for index, (label, detail) in enumerate(self._captions(dropped)):
             draw_caption(draw, _GAP + index * (self._panel[0] + _GAP), self._panel[0], label, detail,
                          _WARN if index == 0 else _MUTED)  # Only dropped frames show on the first panel
@@ -283,10 +345,10 @@ class View:
     @staticmethod
     def status_items(recent, failed: int) -> Tuple[Tuple[str, str, tuple], ...]:
         """Throughput counts the bytes sent to the IP, framing included: UART 12 Mbaud tops out at 1.2 MB/s."""
-        return (("Xử lý", f"{recent.fps:.1f} fps", _TEXT),
-                ("Trễ p95", "--" if recent.rtt_p95 is None else f"{recent.rtt_p95:.1f} ms", _TEXT),
+        return (("FPS", f"{recent.fps:.1f}", _TEXT),
+                ("Độ trễ p95", "--" if recent.rtt_p95 is None else f"{recent.rtt_p95:.1f} ms", _TEXT),
                 ("Thông lượng", f"{recent.mbps:.2f} MB/s", _TEXT),
-                ("Tag", f"{failed} khung lỗi" if failed else "PASS", _BAD if failed else _GOOD))
+                ("Tag", f"{failed} lỗi" if failed else "PASS", _BAD if failed else _GOOD))
 
     def compose(self, live: Optional[np.ndarray], stats, dropped: int, backlog: Optional[Backlog] = None) -> np.ndarray:
         """Draws the current state. `live` never waits for the link."""
@@ -303,9 +365,12 @@ class View:
         for index, panel in enumerate((first, second, third)):
             left = _GAP + index * (self._panel[0] + _GAP)
             self.canvas[self._panels_top:self._panels_top + self._panel[1], left:left + self._panel[0]] = panel
+            if index < 2:
+                cv2.rectangle(self.canvas, (left - 1, self._panels_top - 1),
+                              (left + self._panel[0], self._panels_top + self._panel[1]), _DIVIDER, 1)
         left = _GAP + 2 * (self._panel[0] + _GAP)
-        corner = (left + self._panel[0] - 1, self._panels_top + self._panel[1] - 1)
-        cv2.rectangle(self.canvas, (left, self._panels_top), corner, border, 2)
+        cv2.rectangle(self.canvas, (left - 2, self._panels_top - 2),
+                      (left + self._panel[0] + 1, self._panels_top + self._panel[1] + 1), border, 2)
         return self.canvas
 
     def run(self, peek: Callable, stats, dropped: Callable[[], int], running: Callable[[], bool],

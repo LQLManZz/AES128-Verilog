@@ -151,5 +151,5 @@ def test_the_energy_is_labelled_simulated_and_the_head_end_runs_on_the_pc(monkey
 
     monkeypatch.setattr(scene_meter.ImageDraw.ImageDraw, "text", record)
     scene.compose()
-    assert "Điện tiêu thụ [giả lập]" in texts
-    assert any(text.startswith("5 chỉ số cuối, mở bằng thư viện chuẩn [PC]") for text in texts)
+    assert "Điện tiêu thụ · mô phỏng" in texts
+    assert "5 gần nhất" in texts

@@ -16,7 +16,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import links, run_log
-from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, load_font
+from ..camera_view import (_ACCENT, _BACKGROUND, _BAD, _CARD, _DIVIDER, _FAIL_PANEL, _GAP, _GOOD, _MUTED,
+                           _SURFACE, _TEXT, draw_card, draw_pill, draw_progress_bar, load_font)
 from . import attacker, frame, metrics, nonce, relay
 from .shell import SCENE_HEIGHT, WIDTH
 
@@ -26,9 +27,9 @@ NEW = 0x010200
 CHUNK_BYTES = frame.MAX_PAYLOAD
 _CARD_WIDTH = (WIDTH - 4 * _GAP) // 3
 _PAD = 14
-_WIRE_ROWS = 6
+_WIRE_ROWS = 9
 _BAR_WIDTH = _CARD_WIDTH - 2 * _PAD
-_TITLES = ("Hãng sản xuất", "Đường truyền", "Thiết bị: IP kiểm tra từng chunk")
+_TITLES = ("Bản phát hành", "Đường truyền", "Thiết bị")
 _DOWNGRADE = "Tag hợp lệ nhưng phiên bản cũ hơn: từ chối hạ cấp"
 
 
@@ -47,6 +48,8 @@ def _size_text(size: int) -> str:
 class FirmwareScene:
     key = "3"
     title = "Cập nhật firmware"
+    short_title = "Firmware"
+    hints = "U cài bản mới · F sửa 1 byte · R hạ phiên bản · I bản giả · Q thoát"
 
     def __init__(self, channel, counters: metrics.Counters, image_bytes: int = 256 * 1024,
                  key: Optional[bytes] = None, wire=None):
@@ -62,7 +65,9 @@ class FirmwareScene:
         self._result, self._result_ok = "", True
         self._sent = ""  # What the last exchange carried, for the run log
         self._image: Optional[np.ndarray] = None  # Redrawn only when something changed: Pillow text is slow
-        self._fonts = {size: load_font(size) for size in (15, 19, 34)}
+        self._fonts = {size: load_font(size) for size in (13, 14, 15, 19)}
+        self._hero_font = load_font(34, bold=True, mono=True)
+        self._mono = {size: load_font(size, mono=True) for size in (13, 14)}
         self.installed = OLD
         self._old_package = self.package(OLD)  # What the attacker captured when the device first updated
 
@@ -211,48 +216,58 @@ class FirmwareScene:
     def _draw(self) -> np.ndarray:
         layer = Image.fromarray(np.full((SCENE_HEIGHT, WIDTH, 3), _BACKGROUND, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
+        tops = []
         for index, title in enumerate(_TITLES):
             left = self._left(index)
-            draw.rectangle((left, _GAP, left + _CARD_WIDTH - 1, SCENE_HEIGHT - _GAP - 1), fill=_CARD)
-            draw.text((left + _PAD, _GAP + _PAD), title, font=self._fonts[19], fill=_TEXT)
-        self._draw_vendor(draw)
-        self._draw_wire(draw)
-        self._draw_device(draw)
+            right = "FPGA" if (index == 2 and self._origin == "[kit]") else ("SIM" if index == 2 else "")
+            tops.append(draw_card(draw, (left, _GAP, left + _CARD_WIDTH - 1, SCENE_HEIGHT - _GAP - 1),
+                                  title=title, right=right, right_color=_GOOD if right == "FPGA" else _MUTED))
+        self._draw_vendor(draw, tops[0])
+        self._draw_wire(draw, tops[1])
+        self._draw_device(draw, tops[2])
         return np.asarray(layer).copy()
 
-    def _draw_vendor(self, draw: ImageDraw.ImageDraw) -> None:
-        left, top = self._left(0) + _PAD, _GAP + 60
+    def _draw_vendor(self, draw: ImageDraw.ImageDraw, top: int) -> None:
+        left = self._left(0) + _PAD
         size = self._image_bytes
-        draw.text((left, top), f"Bản mới {version_text(NEW)}", font=self._fonts[34], fill=_TEXT)
-        draw.text((left, top + 48), f"Ảnh {_size_text(size)} [thiết kế]", font=self._fonts[15], fill=_MUTED)
-        draw.text((left, top + 76), f"{_chunks(size)} chunk x {CHUNK_BYTES} B [thiết kế]", font=self._fonts[15],
-                  fill=_MUTED)
-        draw.text((left, top + 104), "Niêm phong bằng thư viện chuẩn [PC]", font=self._fonts[15], fill=_MUTED)
-        draw.text((left, top + 132), "AAD mỗi chunk: kiểu máy, phiên bản, số thứ tự, tổng chunk",
-                  font=self._fonts[15], fill=_MUTED)
-        draw.text((left, SCENE_HEIGHT - _GAP - 44), "U cài bản thật   F sửa 1 byte   R gửi lại bản cũ   I firmware giả",
-                  font=self._fonts[15], fill=_MUTED)
+        draw.text((left, top), f"v{version_text(NEW)}", font=self._hero_font, fill=_TEXT)
+        draw.text((left, top + 50), f"{_size_text(size)} · {_chunks(size)} chunk × {CHUNK_BYTES} B",
+                  font=self._mono[14], fill=_TEXT)
+        draw.text((left, top + 82), "AAD: model · version · index / total", font=self._fonts[13], fill=_MUTED)
 
-    def _draw_wire(self, draw: ImageDraw.ImageDraw) -> None:
-        left, top = self._left(1) + _PAD, _GAP + 60
-        draw.text((left, top - 2), "Kẻ nghe lén chỉ thấy ciphertext và tag", font=self._fonts[15], fill=_MUTED)
+    def _draw_wire(self, draw: ImageDraw.ImageDraw, top: int) -> None:
+        left = self._left(1) + _PAD
+        if not self._wire:
+            draw.text((left, top), "Chưa truyền gói nào", font=self._fonts[14], fill=_MUTED)
+            return
         for row, (text, bad) in enumerate(self._wire):
-            draw.text((left, top + 30 + row * 28), text, font=self._fonts[15], fill=_BAD if bad else _TEXT)
+            y = top + row * 34
+            draw.ellipse((left, y + 6, left + 6, y + 12), fill=_BAD if bad else _DIVIDER)
+            draw.text((left + 14, y), text, font=self._mono[13], fill=_BAD if bad else _TEXT)
         total = self._progress[1]
         if total > len(self._wire):
-            draw.text((left, top + 30 + _WIRE_ROWS * 28), f"... và {total - len(self._wire)} chunk nữa",
-                      font=self._fonts[15], fill=_MUTED)
-        draw.text((left, SCENE_HEIGHT - _GAP - 44), "Chữ đỏ: chunk IP từ chối", font=self._fonts[15], fill=_MUTED)
+            draw.text((left + 14, top + len(self._wire) * 34), f"+ {total - len(self._wire)} chunk",
+                      font=self._mono[13], fill=_MUTED)
 
-    def _draw_device(self, draw: ImageDraw.ImageDraw) -> None:
-        left, top = self._left(2) + _PAD, _GAP + 60
-        draw.text((left, top), f"Đang chạy {version_text(self.installed)}", font=self._fonts[34], fill=_TEXT)
-        draw.text((left, top + 48), f"Phiên bản đang cài {self._origin}", font=self._fonts[15], fill=_MUTED)
+    def _draw_device(self, draw: ImageDraw.ImageDraw, top: int) -> None:
+        left = self._left(2) + _PAD
+        right = self._left(2) + _CARD_WIDTH - _PAD
+        ver_text = f"v{version_text(self.installed)}"
+        draw.text((left, top), ver_text, font=self._hero_font, fill=_TEXT)
+        pill_x = left + draw.textlength(ver_text, font=self._hero_font) + 16
+        is_latest = self.installed == NEW
+        draw_pill(draw, pill_x, top + 19, "MỚI NHẤT" if is_latest else "HIỆN TẠI",
+                  _GOOD if is_latest else _MUTED, size=12)
         done, total = self._progress
-        bar = top + 90
-        draw.rectangle((left, bar, left + _BAR_WIDTH, bar + 22), outline=_MUTED)
-        if total:
-            draw.rectangle((left, bar, left + _BAR_WIDTH * done // total, bar + 22),
-                           fill=_GOOD if self._result_ok else _BAD)
-        draw.text((left, bar + 30), f"IP đã mở {done}/{total} chunk {self._origin}", font=self._fonts[15], fill=_MUTED)
-        draw.text((left, bar + 70), self._result, font=self._fonts[15], fill=_GOOD if self._result_ok else _BAD)
+        bar_y = top + 64
+        ratio = done / total if total else 0.0
+        bar_color = (_GOOD if self._result_ok else _BAD) if total and done == total else _ACCENT
+        draw_progress_bar(draw, left, bar_y, _BAR_WIDTH, 14, ratio, bar_color)
+        pct = f" ({100 * done // total}%)" if total else ""
+        draw.text((left, bar_y + 24), f"{done}/{total} chunk{pct}", font=self._mono[13], fill=_MUTED)
+        if self._result:
+            color = _GOOD if self._result_ok else _BAD
+            box_y = SCENE_HEIGHT - _GAP - 52
+            draw.rounded_rectangle((left, box_y, right, box_y + 36), radius=4,
+                                   fill=_SURFACE if self._result_ok else _FAIL_PANEL, outline=color)
+            draw.text((left + 10, box_y + 18), self._result[:54], font=self._fonts[13], fill=color, anchor="lm")

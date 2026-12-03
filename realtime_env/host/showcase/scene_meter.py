@@ -18,7 +18,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import run_log
-from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, load_font
+from ..camera_view import (_BACKGROUND, _BAD, _CARD, _DIVIDER, _FAIL_PANEL, _GAP, _GOOD, _MUTED, _SURFACE,
+                           _TEXT, _WARN, draw_card, draw_pill, load_font)
 from . import attacker, frame, metrics, nonce, relay
 from .shell import SCENE_HEIGHT, WIDTH
 
@@ -27,12 +28,12 @@ KWH_PER_TICK = 0.25
 TARIFF_VND = 2500
 CUT, RESTORE = 0x01, 0x02
 _CARD_WIDTH = (WIDTH - 4 * _GAP) // 3
-_WIRE_ROWS = 8
+_WIRE_ROWS = 10
 _HEAD_ROWS = 5
 _PAD = 14
 _YELLOW = (60, 210, 250)  # BGR
-_GREY = (110, 108, 105)
-_TITLES = ("Công tơ nhà bạn", "Đường truyền", "Công ty điện lực (head-end)")
+_GREY = (90, 82, 76)
+_TITLES = ("Công tơ", "Đường truyền", "Head-end")
 
 
 _vn = metrics.vn
@@ -45,6 +46,8 @@ def _vnd(amount: int) -> str:
 class MeterScene:
     key = "2"
     title = "Công tơ điện"
+    short_title = "Công tơ"
+    hints = "C cắt điện · D đóng điện · F sửa chỉ số · R phát lại · I giả lệnh · Q thoát"
 
     def __init__(self, channel, counters: metrics.Counters, clock=time.monotonic, key: Optional[bytes] = None,
                  wire=None):
@@ -61,7 +64,9 @@ class MeterScene:
         self._wire: Deque[Tuple[str, bool]] = deque(maxlen=_WIRE_ROWS)
         self._notice = ""
         self._image: Optional[np.ndarray] = None  # Redrawn only when something changed: Pillow text is slow
-        self._fonts = {size: load_font(size) for size in (15, 19, 34)}
+        self._fonts = {size: load_font(size) for size in (13, 14, 15, 19)}
+        self._hero_font = load_font(34, bold=True, mono=True)
+        self._mono = {size: load_font(size, bold=(size >= 19), mono=True) for size in (13, 15, 19)}
         self.power_on = True
         self.kwh = 0.0
         self.readings: List[Tuple[int, float]] = []
@@ -281,50 +286,68 @@ class MeterScene:
     def _draw(self) -> np.ndarray:
         layer = Image.fromarray(np.full((SCENE_HEIGHT, WIDTH, 3), _BACKGROUND, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
+        tops = []
         for index, title in enumerate(_TITLES):
             left = self._left(index)
-            draw.rectangle((left, _GAP, left + _CARD_WIDTH - 1, SCENE_HEIGHT - _GAP - 1), fill=_CARD)
-            draw.text((left + _PAD, _GAP + _PAD), title, font=self._fonts[19], fill=_TEXT)
-        self._draw_meter(draw)
-        self._draw_wire(draw)
-        self._draw_head_end(draw)
+            right = "5 gần nhất" if index == 2 else ""
+            tops.append(draw_card(draw, (left, _GAP, left + _CARD_WIDTH - 1, SCENE_HEIGHT - _GAP - 1),
+                                  title=title, right=right))
+        self._draw_meter(draw, tops[0])
+        self._draw_wire(draw, tops[1])
+        self._draw_head_end(draw, tops[2])
         canvas = np.asarray(layer).copy()
-        self._draw_house(canvas)
+        self._draw_house(canvas, tops[0] + 106)
         return canvas
 
-    def _draw_meter(self, draw: ImageDraw.ImageDraw) -> None:
-        left, top = self._left(0) + _PAD, _GAP + 60
-        draw.text((left, top), f"{_vn(self.kwh)} kWh", font=self._fonts[34], fill=_TEXT)
-        draw.text((left, top + 48), "Điện tiêu thụ [giả lập]", font=self._fonts[15], fill=_MUTED)  # Made up each tick
-        state, color = ("Có điện", _GOOD) if self.power_on else ("Mất điện", _BAD)
-        draw.text((left, top + 76), state, font=self._fonts[19], fill=color)
+    def _draw_meter(self, draw: ImageDraw.ImageDraw, top: int) -> None:
+        left = self._left(0) + _PAD
+        kwh_text = f"{_vn(self.kwh)} kWh"
+        draw.text((left, top), kwh_text, font=self._hero_font, fill=_TEXT)
+        pill_x = left + draw.textlength(kwh_text, font=self._hero_font) + 16
+        if pill_x + 90 <= self._left(0) + _CARD_WIDTH - _PAD:
+            state, color = ("CÓ ĐIỆN", _GOOD) if self.power_on else ("MẤT ĐIỆN", _BAD)
+            draw_pill(draw, pill_x, top + 19, state, color, size=12)
+        draw.text((left, top + 46), "Điện tiêu thụ · mô phỏng", font=self._fonts[13], fill=_MUTED)
         if self._tamper_next:
-            draw.text((left, SCENE_HEIGHT - _GAP - 70), "Kẻ tấn công sắp sửa chỉ số kế tiếp", font=self._fonts[15],
-                      fill=_BAD)
-        draw.text((left, SCENE_HEIGHT - _GAP - 44), "C cắt   D đóng   F sửa chỉ số   R phát lại lệnh cắt   I giả lệnh",
-                  font=self._fonts[15], fill=_MUTED)
+            draw_pill(draw, left, SCENE_HEIGHT - _GAP - 28, "Sắp sửa chỉ số kế tiếp", _BAD,
+                      fill=_FAIL_PANEL, size=12)
 
-    def _draw_house(self, canvas: np.ndarray) -> None:
-        color = _YELLOW if self.power_on else _GREY
-        left, top = self._left(0) + _CARD_WIDTH // 2 - 70, _GAP + 220
-        cv2.fillPoly(canvas, [np.array([(left - 15, top + 70), (left + 70, top), (left + 155, top + 70)])], color)
-        cv2.rectangle(canvas, (left + 10, top + 70), (left + 130, top + 160), color, -1)
-        cv2.rectangle(canvas, (left + 55, top + 105), (left + 85, top + 160), _CARD, -1)
+    def _draw_house(self, canvas: np.ndarray, top: int) -> None:
+        wall_color = _YELLOW if self.power_on else _GREY
+        window_color = (200, 245, 255) if self.power_on else _SURFACE
+        left = self._left(0) + _CARD_WIDTH // 2 - 70
+        cv2.fillPoly(canvas, [np.array([(left - 12, top + 64), (left + 70, top), (left + 152, top + 64)])], wall_color)
+        cv2.rectangle(canvas, (left + 14, top + 64), (left + 126, top + 146), wall_color, -1)
+        cv2.rectangle(canvas, (left + 30, top + 82), (left + 58, top + 108), window_color, -1)
+        cv2.rectangle(canvas, (left + 82, top + 82), (left + 110, top + 108), window_color, -1)
+        cv2.rectangle(canvas, (left + 58, top + 102), (left + 82, top + 146), _CARD, -1)
 
-    def _draw_wire(self, draw: ImageDraw.ImageDraw) -> None:
-        left, top = self._left(1) + _PAD, _GAP + 60
-        draw.text((left, top - 2), "Kẻ nghe lén chỉ thấy ciphertext và tag", font=self._fonts[15], fill=_MUTED)
+    def _draw_wire(self, draw: ImageDraw.ImageDraw, top: int) -> None:
+        left = self._left(1) + _PAD
+        if not self._wire:
+            draw.text((left, top), "Chờ gói tin...", font=self._fonts[14], fill=_MUTED)
+            return
         for row, (text, bad) in enumerate(self._wire):
-            draw.text((left, top + 30 + row * 28), text, font=self._fonts[15], fill=_BAD if bad else _TEXT)
-        draw.text((left, SCENE_HEIGHT - _GAP - 44), "Chữ đỏ: gói bị tấn công", font=self._fonts[15], fill=_MUTED)
+            y = top + row * 34
+            draw.ellipse((left, y + 6, left + 6, y + 12), fill=_BAD if bad else _DIVIDER)
+            draw.text((left + 14, y), text, font=self._mono[13], fill=_BAD if bad else _TEXT)
 
-    def _draw_head_end(self, draw: ImageDraw.ImageDraw) -> None:
-        left, top = self._left(2) + _PAD, _GAP + 60
-        draw.text((left, top - 2), "5 chỉ số cuối, mở bằng thư viện chuẩn [PC]", font=self._fonts[15], fill=_MUTED)
+    def _draw_head_end(self, draw: ImageDraw.ImageDraw, top: int) -> None:
+        left = self._left(2) + _PAD
+        right = self._left(2) + _CARD_WIDTH - _PAD
         for row, (counter, kwh) in enumerate(self.readings[-_HEAD_ROWS:]):
-            draw.text((left, top + 30 + row * 28), f"#{counter}   {_vn(kwh)} kWh", font=self._fonts[19], fill=_TEXT)
+            y = top + row * 32
+            draw.text((left, y), f"#{counter:<4}", font=self._mono[15], fill=_MUTED)
+            draw.text((right, y), f"{_vn(kwh)} kWh", font=self._mono[15], fill=_TEXT, anchor="ra")
+        div_y = top + _HEAD_ROWS * 32 + 12
+        draw.line((left, div_y, right, div_y), fill=_DIVIDER)
         bill = round((self.readings[-1][1] if self.readings else 0.0) * TARIFF_VND)
-        draw.text((left, top + 190), f"Tiền điện: {_vnd(bill)} đ [ước tính]", font=self._fonts[19], fill=_TEXT)
-        draw.text((left, top + 220), "giá minh họa 2 500 đ/kWh", font=self._fonts[15], fill=_MUTED)
-        refused = self._notice.startswith(("Head-end từ", "IP", "CẢNH BÁO"))
-        draw.text((left, top + 260), self._notice, font=self._fonts[15], fill=_BAD if refused else _GOOD)
+        draw.text((left, div_y + 18), "Tiền điện", font=self._fonts[14], fill=_MUTED)
+        draw.text((right, div_y + 14), f"{_vnd(bill)} đ", font=self._mono[19], fill=_TEXT, anchor="ra")
+        if self._notice:
+            refused = self._notice.startswith(("Head-end từ", "IP", "CẢNH BÁO"))
+            color = _BAD if refused else _GOOD
+            box_y = SCENE_HEIGHT - _GAP - 52
+            draw.rounded_rectangle((left, box_y, right, box_y + 36), radius=4,
+                                   fill=_FAIL_PANEL if refused else _SURFACE, outline=color)
+            draw.text((left + 10, box_y + 18), self._notice[:54], font=self._fonts[13], fill=color, anchor="lm")

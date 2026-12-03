@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 from PIL import Image, ImageDraw
 
-from ..camera_view import _CARD, _TEXT, load_font
+from ..camera_view import _ACCENT, _BACKGROUND, _CARD, _DIVIDER, _GAP, _MUTED, _TEXT, _WARN, load_font
 from . import attacker, metrics
 
 SIZE = (1472, 504)  # The showcase window body: shell.WIDTH x shell.SCENE_HEIGHT
@@ -107,8 +107,8 @@ def appendix_lines(measurements: dict) -> List[str]:
 
 
 @lru_cache(maxsize=None)
-def _font(size: int):
-    return load_font(size)
+def _font(size: int, bold: bool = False):
+    return load_font(size, bold=bold)
 
 
 def _wrap(text: str, font, width: int) -> List[str]:
@@ -146,21 +146,39 @@ def _layout(lines: List[str], size: Tuple[int, int], top: int):
 _drawn: Dict[Tuple[str, Tuple[int, int]], Tuple[tuple, np.ndarray]] = {}  # (title, size) -> (lines, image)
 
 
+def _row_style(row: str, size: int):
+    stripped = row.strip()
+    if stripped.endswith(":") or stripped.startswith(("Số đếm", "M1:", "M2:", "Giới hạn")):
+        return _font(size, bold=True), _ACCENT
+    if row.startswith("  ") and ": " in row:
+        tail = stripped.rsplit(": ", 1)[-1]
+        if tail.isdigit():
+            return _font(size), _WARN if int(tail) > 0 else _MUTED
+    return _font(size), _TEXT
+
+
 def draw_lines(title: str, lines: List[str], size: Tuple[int, int]) -> np.ndarray:
-    """A card of `size` (width, height) with the title and the lines, in columns when they do not fit in one."""
+    """A Swiss card of `size` (width, height) with the title and lines, in columns when needed."""
     key = tuple(lines)
     cached = _drawn.get((title, size))
     if cached and cached[0] == key:
         return cached[1]
     width, height = size
-    layer = Image.fromarray(np.full((height, width, 3), _CARD, dtype=np.uint8))
+    layer = Image.fromarray(np.full((height, width, 3), _BACKGROUND, dtype=np.uint8))
     draw = ImageDraw.Draw(layer)
-    draw.text((_PAD, _PAD), title, font=_font(_TITLE_SIZE), fill=_TEXT)
+    draw.rectangle((_GAP, _GAP, width - _GAP - 1, height - _GAP - 1), fill=_CARD, outline=_DIVIDER)
+    draw.text((_PAD, _PAD), title, font=_font(_TITLE_SIZE, bold=True), fill=_TEXT)
     top = _PAD + _TITLE_SIZE + 16
+    draw.line((_GAP + 1, top - 8, width - _GAP - 1, top - 8), fill=_DIVIDER)
     font, rows, step, per_column, columns, column_width = _layout(lines, size, top)
+    row_size = getattr(font, "size", 15)
+    if columns == 2:
+        mid_x = _PAD + column_width + _COLUMN_GAP // 2
+        draw.line((mid_x, top, mid_x, height - _GAP - 10), fill=_DIVIDER)
     for index, row in enumerate(rows):
         column, line = divmod(index, per_column)
-        draw.text((_PAD + column * (column_width + _COLUMN_GAP), top + line * step), row, font=font, fill=_TEXT)
+        row_font, color = _row_style(row, row_size)
+        draw.text((_PAD + column * (column_width + _COLUMN_GAP), top + line * step), row, font=row_font, fill=color)
     image = np.asarray(layer)
     _drawn[(title, size)] = (key, image)
     return image

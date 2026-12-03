@@ -25,7 +25,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import links, run_log
-from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, _WARN, load_font
+from ..camera_view import (_BACKGROUND, _BAD, _CARD, _DIVIDER, _FAIL_PANEL, _GAP, _GOOD, _MUTED, _SURFACE,
+                           _TEXT, _WARN, draw_card, draw_pill, load_font)
 from . import attacker, frame, metrics, nonce, relay
 from .shell import SCENE_HEIGHT, WIDTH
 
@@ -39,8 +40,7 @@ _CARD_WIDTH = (WIDTH - 4 * _GAP) // 3
 _PAD = 14
 _WAVE = (_CARD_WIDTH - 2 * _PAD, 220)
 _REDRAW_S = 0.1
-_TITLES = ("Điện thoại A: mã hóa trên máy", "Server, kẻ nghe lén: chỉ có ciphertext",
-           "Thiết bị B: IP giải mã và xác thực")
+_TITLES = ("Đầu A (Gửi)", "Server (Ciphertext)", "Đầu B (IP giải mã)")
 
 
 # μ-law (G.711), in numpy: audioop left Python in 3.13
@@ -109,6 +109,8 @@ class BatchResult:
 class CallScene:
     key = "5"
     title = "Cuộc gọi"
+    short_title = "Cuộc gọi"
+    hints = "F lật bit · R phát lại · I khung giả · A đổi loa · Q thoát"
 
     def __init__(self, channel, counters: metrics.Counters, audio: Optional[np.ndarray] = None,
                  key: Optional[bytes] = None, speaker: bool = True, wire=None):
@@ -145,7 +147,8 @@ class CallScene:
         self._note, self._note_ok = "", True
         self._image: Optional[np.ndarray] = None
         self._drawn_at = 0.0
-        self._fonts = {size: load_font(size) for size in (15, 19, 34)}
+        self._fonts = {size: load_font(size) for size in (13, 14, 15, 19)}
+        self._mono = {13: load_font(13, mono=True), 15: load_font(15, bold=True, mono=True)}
 
     # Lifecycle
 
@@ -378,42 +381,60 @@ class CallScene:
         return _GAP + index * (_CARD_WIDTH + _GAP)
 
     def _draw(self) -> np.ndarray:
-        base = np.full((SCENE_HEIGHT, WIDTH, 3), _BACKGROUND, dtype=np.uint8)
-        top = _GAP + 52
+        layer = Image.fromarray(np.full((SCENE_HEIGHT, WIDTH, 3), _BACKGROUND, dtype=np.uint8))
+        draw = ImageDraw.Draw(layer)
+        origin_tag = "FPGA" if self._origin == "[kit]" else "SIM"
+        tops = []
+        for index, title in enumerate(_TITLES):
+            left = self._left(index)
+            right = origin_tag if index == 2 else ""
+            tops.append(draw_card(draw, (left, _GAP, left + _CARD_WIDTH - 1, SCENE_HEIGHT - _GAP - 1),
+                                  title=title, right=right, right_color=_GOOD if right == "FPGA" else _MUTED))
+        base = np.asarray(layer).copy()
+        top = tops[0]
         with self._lock:
             waves = (self._original.copy(), self._server.copy(), self._received.copy())
             muted = self._muted.copy()
             totals = dataclasses.replace(self._totals)
             links_ms, note, note_ok = list(self._link_shown), self._note, self._note_ok
         for index, samples in enumerate(waves):
-            left = self._left(index)
-            base[_GAP:SCENE_HEIGHT - _GAP, left:left + _CARD_WIDTH] = _CARD
-            _draw_wave(base, samples, muted if index == 2 else None, left + _PAD, top,
-                       _BAD if index == 1 else _GOOD)
+            wx = self._left(index) + _PAD
+            base[top:top + _WAVE[1], wx:wx + _WAVE[0]] = _BACKGROUND
+            cv2.rectangle(base, (wx - 1, top - 1), (wx + _WAVE[0], top + _WAVE[1]), _DIVIDER, 1)
+            _draw_wave(base, samples, muted if index == 2 else None, wx, top, _BAD if index == 1 else _GOOD)
+
         layer = Image.fromarray(base)
         draw = ImageDraw.Draw(layer)
-        for index, title in enumerate(_TITLES):
-            draw.text((self._left(index) + _PAD, _GAP + _PAD), title, font=self._fonts[19], fill=_TEXT)
-        below = top + _WAVE[1] + 12
-        font = self._fonts[15]
-        draw.text((self._left(0) + _PAD, below), f"{self._audio_name}, μ-law 8 kHz, khung 20 ms = 160 B = 10 block",
-                  font=font, fill=_MUTED)
-        draw.text((self._left(0) + _PAD, below + 24), "Niêm phong bằng thư viện chuẩn [PC]", font=font, fill=_MUTED)
-        draw.text((self._left(0) + _PAD, SCENE_HEIGHT - _GAP - 30), "F lật bit  R phát lại  I khung giả  A đổi loa",
-                  font=font, fill=_MUTED)
-        draw.text((self._left(1) + _PAD, below), "Nghe ciphertext như âm thanh: chỉ có nhiễu", font=font, fill=_MUTED)
-        draw.text((self._left(1) + _PAD, below + 24), f"Gom {BATCH} khung (80 ms) mỗi lần truyền", font=font,
-                  fill=_MUTED)
-        link = f"{np.percentile(links_ms, 95):.1f} ms" if links_ms else "-"
-        lines = [(f"Nghe được {totals.heard}/{totals.sent} khung {self._origin}", _TEXT),
-                 (f"Khung câm (bị sửa): {totals.muted}   Gói tấn công bị chặn: {totals.blocked}", _TEXT),
-                 (f"Link p95 mỗi 80 ms: {link} {self._origin}", _MUTED),
-                 (f"Loa: {'server' if self._listen_server else 'thiết bị B'}, {self._speaker_note}"[:60], _MUTED)]
-        for row, (text, color) in enumerate(lines):
-            draw.text((self._left(2) + _PAD, below + row * 24), text, font=font, fill=color)
+        below = top + _WAVE[1] + 16
+        draw.text((self._left(0) + _PAD, below), f"{self._audio_name} · μ-law 8 kHz · 20 ms / khung",
+                  font=self._fonts[14], fill=_MUTED)
+        draw.text((self._left(1) + _PAD, below), f"Ciphertext · {BATCH} khung / gói (80 ms)",
+                  font=self._fonts[14], fill=_MUTED)
+        if self._listen_server:
+            draw_pill(draw, self._left(1) + _PAD, below + 36, "LOA: SERVER", _WARN, size=12)
+
+        left2 = self._left(2) + _PAD
+        half_w = (_CARD_WIDTH - 2 * _PAD) // 2
+        link = f"{np.percentile(links_ms, 95):.1f} ms" if links_ms else "--"
+        cells = (
+            (0, 0, "Nghe", f"{totals.heard}/{totals.sent}", _TEXT),
+            (1, 0, "Câm", str(totals.muted), _BAD if totals.muted else _TEXT),
+            (0, 1, "Chặn", str(totals.blocked), _WARN if totals.blocked else _TEXT),
+            (1, 1, "Link p95", link, _TEXT),
+        )
+        for col, row, label, val, color in cells:
+            cx, cy = left2 + col * half_w, below + row * 40
+            draw.text((cx, cy), label, font=self._fonts[13], fill=_MUTED)
+            draw.text((cx, cy + 16), val, font=self._mono[15], fill=color)
+        spk = "tắt" if self._stream is None else ("Server" if self._listen_server else "Đầu B")
+        draw.text((left2, below + 90), f"Loa: {spk}", font=self._fonts[13], fill=_MUTED)
         if note:
-            draw.text((self._left(2) + _PAD, SCENE_HEIGHT - _GAP - 30), note[:60], font=font,
-                      fill=_WARN if note_ok else _BAD)
+            color = _WARN if note_ok else _BAD
+            box_y = SCENE_HEIGHT - _GAP - 50
+            right2 = self._left(2) + _CARD_WIDTH - _PAD
+            draw.rounded_rectangle((left2, box_y, right2, box_y + 34), radius=4,
+                                   fill=_SURFACE if note_ok else _FAIL_PANEL, outline=color)
+            draw.text((left2 + 10, box_y + 17), note[:54], font=self._fonts[13], fill=color, anchor="lm")
         return np.asarray(layer).copy()
 
 
@@ -431,7 +452,7 @@ def _draw_wave(base: np.ndarray, samples: np.ndarray, muted: Optional[np.ndarray
             cv2.line(base, (left + x, top + 8), (left + x, top + height - 8), _BAD, 1)
         else:
             cv2.line(base, (left + x, y1), (left + x, max(y2, y1 + 1)), color, 1)
-    cv2.line(base, (left, middle), (left + width, middle), _MUTED, 1)
+    cv2.line(base, (left, middle), (left + width, middle), _DIVIDER, 1)
 
 
 def metrics_name(kind: str) -> str:

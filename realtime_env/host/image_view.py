@@ -12,13 +12,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _FAIL_PANEL, _GAP, _GOOD, _HEADER_HEIGHT,
+from .camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _DIVIDER, _FAIL_PANEL, _GAP, _GOOD, _HEADER_HEIGHT,
                           _METRIC_HEIGHT, _TEXT, draw_caption, draw_header, draw_status, load_font)
 
 _WINDOW = "AES-GCM image"
 _PANEL_MIN = 256  # Smaller images are enlarged by a whole factor, so each pixel stays a crisp square
 _PANEL_MAX = 512  # Three 512 px panels fit a 1920 px screen; larger images are reduced smoothly
-_FILES = (("preview.png", "Ảnh gốc"), ("cipher.png", "Ảnh mã"), ("decrypted.png", "Ảnh giải mã"))
+_FILES = (("preview.png", "Gốc"), ("cipher.png", "Mã hoá"), ("decrypted.png", "Giải mã"))
 _NEXT_KEYS = (ord("n"), ord(" "), 13, 0x270000)  # n, Space, Enter, Right arrow
 _BACK_KEYS = (ord("p"), 0x250000)                # p, Left arrow
 _QUIT_KEYS = (ord("q"), 27)
@@ -79,6 +79,8 @@ def compose(shown: Shown, index: int = 0, count: int = 1) -> np.ndarray:
         else:
             panel = cv2.resize(picture, (width, height), interpolation=interpolation)
         canvas[panels_top:panels_top + height, left:left + width] = panel
+        if column < 2:
+            cv2.rectangle(canvas, (left - 1, panels_top - 1), (left + width, panels_top + height), _DIVIDER, 1)
     left = _GAP + 2 * (width + _GAP)  # The border sits in the gap, so every pixel of the image stays visible
     cv2.rectangle(canvas, (left - 2, panels_top - 2), (left + width + 1, panels_top + height + 1),
                   _GOOD if shown.passed else _BAD, 2)
@@ -86,12 +88,13 @@ def compose(shown: Shown, index: int = 0, count: int = 1) -> np.ndarray:
     layer = Image.fromarray(canvas)
     draw = ImageDraw.Draw(layer)
     page = f" · {index + 1}/{count}" if count > 1 else ""
-    hint = "←/→ đổi ảnh · q đóng" if count > 1 else "q đóng"
-    draw_header(draw, canvas.shape[1], "AES-GCM ảnh", subtitle=shown.name + page, right=hint)
-    for column, (name, label) in enumerate(_FILES):
-        draw_caption(draw, _GAP + column * (width + _GAP), width, label, name)
+    hint = "←/→ đổi ảnh · Q đóng" if count > 1 else "Q đóng"
+    draw_header(draw, canvas.shape[1], "AES-GCM", subtitle=shown.name + page, right=hint)
+    for column, (_, label) in enumerate(_FILES):
+        draw_caption(draw, _GAP + column * (width + _GAP), width, label)
     draw_status(draw, metrics_top, canvas.shape[1],
-                (("Ảnh", shown.detail, _TEXT), ("Kết quả", shown.verdict, _GOOD if shown.passed else _BAD)))
+                (("Thông số", shown.detail.replace(" | ", " · "), _TEXT),
+                 ("Trạng thái", shown.verdict, _GOOD if shown.passed else _BAD)))
     return np.asarray(layer).copy()
 
 

@@ -29,7 +29,7 @@ def one_round(*replies, advanced=False, port="COM12"):
 
 def test_header_names_the_link_and_the_kit_port(capsys):
     one_round("0")
-    assert "── AES-GCM · UART 12 Mbaud · COM12 (kênh D) ─" in capsys.readouterr().out
+    assert "AES-GCM · UART 12 Mbaud · COM12" in capsys.readouterr().out
 
 
 def test_header_says_when_the_kit_is_missing(capsys):
@@ -39,7 +39,9 @@ def test_header_says_when_the_kit_is_missing(capsys):
 
 def test_plain_menu_offers_three_modes_and_exit(capsys):
     one_round("0")
-    assert "  1 Camera   2 Ảnh   3 Raw text   4 Showcase   0 Thoát" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    for item in ("1  Camera", "2  Ảnh", "3  Raw text", "4  Showcase", "0  Thoát"):
+        assert item in out
 
 
 def test_camera_keeps_the_defaults_on_enter():
@@ -99,7 +101,7 @@ def test_the_menu_comes_back_after_each_run_and_refuses_a_reused_iv(capsys):
 def test_advanced_unlocks_links_simulators_and_selftest(capsys):
     ran = one_round("3", "1", "3", "", "", "", "", "2", "clip.avi", "3", KEY, IV, "", "",
                     "5", "2", "1", "", advanced=True)
-    assert "5 Self-test NIST" in capsys.readouterr().out
+    assert "5  Self-test NIST" in capsys.readouterr().out
     assert ran[0] == ["camera", "--codec", "jpeg", "--source", "clip.avi", "--realtime", "--loop",
                       "--tamper-every", "3", "--link", "spi30", "--sim", "emu", "--key", KEY, "--iv", IV]
     assert ran[1] == ["selftest", "--aes", "128", "--link", "spi30", "--sim", "model"]
@@ -174,3 +176,64 @@ def test_link_flag_skips_the_link_question():
 def test_link_flag_is_refused_without_advanced_or_when_unknown(arguments, complaint, capsys):
     assert main(arguments) == 2
     assert complaint in capsys.readouterr().out
+
+
+def test_raw_testcase_file_loads_encrypt_decrypt_and_no_aad_in_one_mono_session(tmp_path, capsys):
+    aad = "feedfacedeadbeeffeedfacedeadbeef"
+    enc = tmp_path / "enc.txt"
+    dec_ok = tmp_path / "dec_ok.txt"
+    dec_fail = tmp_path / "dec_fail.txt"
+    enc.write_text(f"op = encrypt\ndata = {'11' * 16}\nkey = {KEY}\niv = {IV}\naad = {aad}\n", encoding="utf-8")
+    dec_ok.write_text(f"op = decrypt\ndata = {'22' * 16}\ntag = {'aa' * 16}\nkey = {KEY}\niv = {IV}\naad = {aad}\n",
+                      encoding="utf-8")
+    dec_fail.write_text(f"op = decrypt\ndata = {'22' * 16}\ntag = {'aa' * 16}\nkey = {KEY}\niv = {IV}\naad =\n",
+                        encoding="utf-8")
+
+    ran = []
+    menu.run_menu(
+        answers("3", "1", f'"{enc}"', "", "3", "2", str(dec_ok), "", "3", "2", str(dec_fail), "", "0"),
+        lambda arguments: ran.append(arguments) or 0,
+        False,
+        lambda: "COM12",
+        mono=True,
+    )
+    assert ran == [
+        ["raw", "--data", "11" * 16, "--key", KEY, "--iv", IV, "--aad", aad, "--link", "uart12m", "-p", "COM12"],
+        ["raw", "--data", "22" * 16, "--op", "decrypt", "--tag", "aa" * 16, "--key", KEY, "--iv", IV,
+         "--aad", aad, "--link", "uart12m", "--sim", "model"],
+        ["raw", "--data", "22" * 16, "--op", "decrypt", "--tag", "aa" * 16, "--key", KEY, "--iv", IV,
+         "--link", "uart12m", "--sim", "model"],
+    ]
+    assert "Nạp test case từ enc.txt" in capsys.readouterr().out
+
+
+def test_raw_invalid_testcase_file_reprompts_and_normal_file_uses_file_flag(tmp_path, capsys):
+    bad = tmp_path / "bad.txt"
+    bad.write_text(f"op = decrypt\ndata = {'11' * 16}\nkey = {KEY}\niv = {IV}\n", encoding="utf-8")
+    normal = tmp_path / "payload.txt"
+    normal.write_text("hello world", encoding="utf-8")
+
+    ran = one_round("3", "2", str(bad), str(normal), KEY, IV, "", "")
+    assert "giải mã cần có tag" in capsys.readouterr().out
+    assert ran == [["raw", "--file", str(normal), "--link", "uart12m", "--sim", "model", "--key", KEY, "--iv", IV]]
+
+
+def test_demo_testcase_files_resolve_from_app_root_and_run_on_sim(monkeypatch, tmp_path, capsys):
+    replies = answers(
+        "3", "2", "demo/aes128/aes128_enc_aad_pass.txt", "",
+        "3", "2", "demo/aes128/aes128_dec_aad_pass.txt", "",
+        "3", "2", "demo/aes128/aes128_dec_aad_fail.txt", "",
+        "0",
+    )
+    monkeypatch.setenv("REALTIME_ENV_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("builtins.input", replies)
+    monkeypatch.setattr(menu, "find_kit_port", lambda: None)
+    monkeypatch.setattr(menu.run_menu, "__defaults__", (False, lambda: None, False))
+    monkeypatch.chdir(tmp_path)
+
+    assert main([]) == 1
+    out = capsys.readouterr().out
+    assert "42831ec2 21777424" in out
+    assert "VERIFY     PASS" in out
+    assert "VERIFY     FAIL" in out
+    assert "(IP không xuất dữ liệu)" in out

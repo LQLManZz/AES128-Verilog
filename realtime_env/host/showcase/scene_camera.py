@@ -17,16 +17,16 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import camera, framing, gcm_model, links, run_log
-from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _GAP, _HEADER_HEIGHT, _METRIC_HEIGHT,
-                           _PANEL_HEIGHT, _TEXT, FrameResult, View, draw_caption, draw_header,
-                           load_font)
+from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _DIVIDER, _GAP, _GOOD, _HEADER_HEIGHT,
+                           _METRIC_HEIGHT, _PANEL_HEIGHT, _TEXT, FrameResult, View, draw_caption, draw_header,
+                           draw_pill, load_font)
 from . import attacker, frame, metrics, nonce, relay
 
-STRIP_HEIGHT = 40
+STRIP_HEIGHT = 32
 _TEXT_PERIOD_S = 0.25  # As the camera window: text is the slow part to draw
 _RECENT_S = 3.0
 _FIRST_IV = frame.CAMERA + (1).to_bytes(4, "big")
-_LABELS = ("Camera trong nhà", "Đám mây, kẻ nghe lén thấy", "App chủ nhà: IP giải mã và xác thực")
+_LABELS = ("Camera", "Đám mây (Ciphertext)", "App (IP giải mã)")
 FLIP, REPLAY, INJECT = "Lật 1 bit", "Phát lại khung cũ", "Khung giả"
 _ATTACKS = {"f": ("flip", "Đã gửi: lật 1 bit"), "r": ("replay", "Đã gửi: phát lại khung cũ"),
             "i": ("inject", "Đã gửi: khung giả")}
@@ -63,11 +63,14 @@ def rebuild(item: camera.Encrypted, chunks: List[Tuple[bytes, bytes, bytes, byte
 class CameraScene:
     key = "1"
     title = "Camera gia đình"
+    short_title = "Camera"
+    hints = "E bật/tắt E2EE · F lật bit · R phát lại · I khung giả · Q thoát"
 
     def __init__(self, source: Optional[str], camera_index: int, size: Tuple[int, int], channel,
                  counters: metrics.Counters, codec: str = "h264", replay_after_s: float = 5.0,
-                 key: Optional[bytes] = None, wire=None):
+                 key: Optional[bytes] = None, wire=None, link: str = ""):
         self._source_path, self._camera_index, self._size = source, camera_index, size
+        self._link = link
         self._net = wire or relay.LocalWire()
         self._sent: dict = {}  # Counter of a frame's first chunk -> the frame, for frames the relay sends back
         self._channel, self._counters, self._codec = channel, counters, codec
@@ -78,7 +81,8 @@ class CameraScene:
         self._recorder = attacker.Recorder()
         self._attacks = attacker.AttackQueue()
         self._window = nonce.ReplayWindow()  # Kept across E2EE off and on, as the counter is
-        self._fonts = {size: load_font(size) for size in (15, 19)}
+        self._fonts = {size: load_font(size) for size in (14, 15, 19)}
+        self._mono_font = load_font(13, mono=True)
         self._panel = (size[0] * _PANEL_HEIGHT // size[1], _PANEL_HEIGHT)
         self.encrypted = False
         self.stats = camera.Stats()
@@ -132,8 +136,9 @@ class CameraScene:
         secrets = types.SimpleNamespace(key=self._key, iv=iv, aad=self._aad)
         fps = getattr(self._source, "fps", 0)
         stats = camera.Stats()
-        badge = "Phần cứng" if self._origin == "[kit]" else "Giả lập, không phải kit"
-        view = View("AES-128-GCM, IP mã hoá và giải mã", badge, self._size, "", 1 / fps if fps else 0.0,
+        badge = "FPGA" if self._origin == "[kit]" else "SIM"
+        right = f"{self._link} · AES-128-GCM" if self._link else "AES-128-GCM"
+        view = View(right, badge, self._size, "", 1 / fps if fps else 0.0,
                     labels=_LABELS)
         stream = camera.FrameStream(args, secrets, self._channel, self._source, stats, self._publish,
                                     self._tap, self._accept)
@@ -264,22 +269,22 @@ class CameraScene:
         if not getattr(self._source, "reconnecting", False):
             return canvas
         layer = Image.fromarray(canvas)
-        ImageDraw.Draw(layer).text((canvas.shape[1] // 2, 9), "Mất luồng camera, đang kết nối lại...",
-                                   font=self._fonts[19], fill=_BAD, anchor="ma")  # The header's free middle
+        draw_pill(ImageDraw.Draw(layer), canvas.shape[1] // 2 - 120, _HEADER_HEIGHT // 2,
+                  "Mất luồng camera · đang kết nối lại", _BAD, size=13)
         return np.asarray(layer)
 
     def _numbers(self) -> str:
         rate = self.stats.recent(_RECENT_S).mbps * 1e6
         blocked = self._counters.blocked_snapshot()
-        origin = self._origin
-        link, core = (metrics.percent_of(rate, capacity) for capacity in (metrics.UART_BYTES_PER_S,
-                                                                          metrics.CORE_BYTES_PER_S))
-        return (f"Link {metrics.vn(link, 1)}% của 1,2 MB/s {origin}   "
-                f"Lõi IP {metrics.vn(core, 3)}% của 800 MB/s [thiết kế]   "
-                f"Chặn {origin}: lật bit {blocked.get('flip', 0)}, phát lại {blocked.get('replay', 0)}, "
-                f"khung giả {blocked.get('inject', 0)}"
-                + (f", máy giữa {self._net_blocked}   " if self._net.remote else "   ") +
-                f"Tag khớp thư viện chuẩn {origin}: {self._counters.matched}/{self._counters.checked} message")
+        link = metrics.percent_of(rate, metrics.UART_BYTES_PER_S)
+        flip, replay, inject = blocked.get("flip", 0), blocked.get("replay", 0), blocked.get("inject", 0)
+        if flip or replay or inject or self._net.remote:
+            block_text = f"Chặn: lật {flip}, phát lại {replay}, giả {inject}" + (
+                f", máy giữa {self._net_blocked}" if self._net.remote else "")
+        else:
+            block_text = "Chặn: 0"
+        return (f"Link {metrics.vn(link, 1)}% của 1,2 MB/s · {block_text} · "
+                f"Khớp chuẩn: {self._counters.matched}/{self._counters.checked}")
 
     def _metrics_strip(self, width: int) -> np.ndarray:
         now = time.perf_counter()
@@ -288,9 +293,13 @@ class CameraScene:
         self._strip_at = now
         text = self._numbers()
         if self._strip is None or self._strip.shape[1] != width or text != self._strip_text:
-            layer = Image.fromarray(np.full((STRIP_HEIGHT, width, 3), _BACKGROUND, dtype=np.uint8))
-            ImageDraw.Draw(layer).text((_GAP + 4, STRIP_HEIGHT // 2), text, font=self._fonts[15], fill=_TEXT,
-                                       anchor="lm")
+            layer = Image.fromarray(np.full((STRIP_HEIGHT, width, 3), _CARD, dtype=np.uint8))
+            draw = ImageDraw.Draw(layer)
+            draw.line((0, 0, width - 1, 0), fill=_DIVIDER)
+            draw.text((_GAP + 4, STRIP_HEIGHT // 2), text, font=self._mono_font, fill=_TEXT, anchor="lm")
+            source_tag = "FPGA" if self._origin == "[kit]" else "SIM"
+            draw.text((width - _GAP - 4, STRIP_HEIGHT // 2), source_tag, font=self._mono_font,
+                      fill=_GOOD if source_tag == "FPGA" else _TEXT, anchor="rm")
             self._strip, self._strip_text = np.asarray(layer), text
         return self._strip
 
@@ -304,13 +313,25 @@ class CameraScene:
         height = panels_top + _PANEL_HEIGHT + _GAP + _METRIC_HEIGHT + _GAP + STRIP_HEIGHT
         layer = Image.fromarray(np.full((height, width, 3), _BACKGROUND, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
-        draw_header(draw, width, "E2EE tắt", title_color=_BAD)
-        captions = ((_LABELS[0], _TEXT), ("Đám mây, kẻ nghe lén thấy: video rõ", _BAD), ("App chủ nhà", _TEXT))
+        right = f"{self._link} · Bấm E để bật" if self._link else "Bấm E để bật"
+        draw_header(draw, width, "E2EE TẮT", badge="KHÔNG MÃ HOÁ", right=right,
+                    title_color=_BAD, badge_color=_BAD)
+        captions = ((_LABELS[0], _TEXT), ("Đám mây · video rõ", _BAD), ("App", _TEXT))
         for index, (caption, color) in enumerate(captions):
             draw_caption(draw, self._left(index), self._panel[0], caption, label_color=color)
+        for index in (0, 2):
+            left = self._left(index)
+            draw.rectangle((left - 1, panels_top - 1, left + self._panel[0], panels_top + self._panel[1]),
+                           outline=_DIVIDER)
         bottom = panels_top + _PANEL_HEIGHT + _GAP
-        draw.text((width // 2, (bottom + height) // 2), "Video rời nhà ở dạng rõ. Bấm E để bật E2EE.",
-                  font=self._fonts[19], fill=_TEXT, anchor="mm")
+        bar_y1 = height - _GAP - 1
+        draw.rounded_rectangle((_GAP, bottom, width - _GAP - 1, bar_y1), radius=4, fill=_CARD, outline=_DIVIDER)
+        mid_y = (bottom + bar_y1) // 2
+        msg = "Video rời nhà ở dạng rõ — Bấm E để bật E2EE"
+        msg_w = draw.textlength(msg, font=self._fonts[15])
+        dot_x = (width - msg_w) // 2 - 14
+        draw.ellipse((dot_x, mid_y - 4, dot_x + 8, mid_y + 4), fill=_BAD)
+        draw.text((width // 2 + 4, mid_y), msg, font=self._fonts[15], fill=_TEXT, anchor="mm")
         return np.asarray(layer)
 
     def _plain_view(self) -> np.ndarray:

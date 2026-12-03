@@ -7,15 +7,32 @@ Each round asks only what that mode needs, builds the same command line you coul
 it. `--advanced` adds the other links, the simulators and the extra options, as on the command line.
 """
 
+import os
 import re
+import sys
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Sequence, Set, Tuple
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .links import LINKS
 
 DEFAULTS = {"size": "640x480", "quality": "70", "fps": "0"}
-RULE_WIDTH = 78  # As wide as the report's sections
-_LABEL_WIDTH = 29  # Answers start in one column, except on the longer advanced questions
+RULE_WIDTH = 56
+_LABEL_WIDTH = 22
+_VT_READY = False
+
+
+def _is_tty() -> bool:
+    global _VT_READY
+    if not sys.stdout.isatty():
+        return False
+    if not _VT_READY:
+        _VT_READY = os.system("") == 0
+    return _VT_READY
+
+
+def _style(text: str, code: str) -> str:
+    return f"\x1b[{code}m{text}\x1b[0m" if _is_tty() else text
 
 
 def question(label: str) -> str:
@@ -24,29 +41,29 @@ def question(label: str) -> str:
 
 
 PROMPTS = {
-    "pick": "› ",
+    "pick": "  › ",
     "link": question("Đường truyền [1]"),
     "link_choices": "  1 UART 12M · 2 FX2LP · 3 SPI 30M · 4 FIFO sync · 5 FIFO async",
-    "run_on": question("Chạy trên 1 FPGA · 2 Sim [1]"),
-    "run_on_advanced": "  Chạy trên 1 FPGA · 2 Sim · 3 Emu{rtl} [1] › ",
-    "size": question(f"Độ phân giải WxH [{DEFAULTS['size']}]"),
-    "quality": question(f"Chất lượng 1–100 [{DEFAULTS['quality']}]"),
-    "fpga": question("FPGA giải mã? [y/N]"),
-    "fps": question(f"fps tối đa [{DEFAULTS['fps']} = theo camera]"),
+    "run_on": question("Chạy 1 FPGA · 2 Sim [1]"),
+    "run_on_advanced": "  Chạy 1 FPGA · 2 Sim · 3 Emu{rtl} [1] › ",
+    "size": question(f"Kích thước [{DEFAULTS['size']}]"),
+    "quality": question(f"Chất lượng [{DEFAULTS['quality']}]"),
+    "fpga": question("FPGA giải mã [y/N]"),
+    "fps": question("FPS tối đa [0]"),
     "codec": question("Codec 1 H.264 · 2 JPEG [1]"),
-    "source": question("Video thay camera [camera]"),
-    "tamper": question("Lật bit mỗi N khung [0 = tắt]"),
-    "image": question("Ảnh hoặc thư mục"),
-    "image_size": question("Kích thước WxH [gốc]"),
+    "source": question("Video [camera]"),
+    "tamper": question("Lật bit / N khung [0]"),
+    "image": question("Ảnh / thư mục"),
+    "image_size": question("Kích thước [gốc]"),
     "raw": question("File hoặc hex"),
-    "tag": question("Tag tham chiếu [mã hoá]"),
+    "tag": question("Tag [mã hoá]"),
     "aes": question("AES 1 128 · 2 256 [2]"),
-    "key": question("Cipherkey hex"),
-    "iv": question("IV hex"),
-    "aad": question("AAD hex [trống]"),
+    "key": question("Key (hex)"),
+    "iv": question("IV (hex)"),
+    "aad": question("AAD [trống]"),
     "port": question("Cổng COM"),
-    "again": "  Enter để về menu ",
-    "mono_kept": "  Cipherkey, IV, AAD giữ từ vòng đầu (mono)",
+    "again": "  Enter để tiếp tục ",
+    "mono_kept": "  · Giữ Key, IV, AAD (mono)",
 }
 MODES = (("camera", "Camera"), ("image", "Ảnh"), ("raw", "Raw text"), ("showcase", "Showcase"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
@@ -55,6 +72,9 @@ LINK_ORDER = ("uart12m", "fx2", "spi30", "ft245", "ft245a")
 SIM_ORDER = ("", "model", "emu", "rtl")
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _SIZE = re.compile(r"^\d{1,5}x\d{1,5}$", re.IGNORECASE)
+_APP_ROOT = Path(__file__).resolve().parents[1]
+_CASE_FIELDS = {"op", "data", "tag", "key", "iv", "aad"}
+_CASE_REQUIRED = {"data", "key", "iv"}
 
 Ask = Callable[[str], str]
 
@@ -94,7 +114,7 @@ def ask_until(ask: Ask, prompt: str, check: Callable[[str], Optional[str]], defa
         complaint = check(answer)
         if complaint is None:
             return answer
-        print(f"  ! {complaint}")
+        print(_style(f"  ! {complaint}", "91"))
 
 
 def ask_number(ask: Ask, prompt: str, count: int, default: str = "1") -> int:
@@ -137,12 +157,17 @@ def quality_check(answer: str) -> Optional[str]:
 
 def header(session: Session) -> str:
     preset = LINKS[session.link]
-    parts = ["AES-GCM", preset.label]  # The other links name their chip in the label
+    parts = [_style("AES-GCM", "1;97"), preset.label]
     if preset.transport == "uart":
-        parts.append(f"{session.port} (kênh D)" if session.found else (session.port or "chưa thấy kit"))
-    parts += (["mono"] if session.mono else []) + (["mở rộng"] if session.advanced else [])
+        port_text = session.port if session.found else (session.port or "chưa thấy kit")
+        parts.append(_style(port_text, "92" if session.found else "93"))
+    if session.mono:
+        parts.append(_style("mono", "96"))
+    if session.advanced:
+        parts.append(_style("mở rộng", "93"))
     title = " · ".join(parts)
-    return f"── {title} ".ljust(RULE_WIDTH, "─")
+    rule = _style("─" * RULE_WIDTH, "90")
+    return f"  {title}\n  {rule}"
 
 
 def menu_items(session: Session) -> List[Tuple[str, str]]:
@@ -151,7 +176,9 @@ def menu_items(session: Session) -> List[Tuple[str, str]]:
 
 def ask_mode(ask: Ask, session: Session) -> Optional[str]:
     items = menu_items(session)
-    print("  " + "   ".join(f"{number} {label}" for number, (_, label) in enumerate(items, 1)) + f"   0 {EXIT_LABEL}")
+    for number, (_, label) in enumerate(items, 1):
+        print(f"  {_style(str(number), '96')}  {label}")
+    print(f"  {_style('0', '90')}  {_style(EXIT_LABEL, '90')}")
     choices = {str(number): mode for number, (mode, _) in enumerate(items, 1)}
     answer = ask_until(ask, PROMPTS["pick"], lambda a: None if a in choices or a == "0" else "Chọn một số trong menu")
     return choices.get(answer)
@@ -209,17 +236,99 @@ def mono_arguments(ask: Ask, session: Session) -> List[str]:
         aad = clean_hex(ask_until(ask, PROMPTS["aad"], hex_check(range(1, 241), "AAD", optional=True)))
         session.mono_secrets = ["--key", key, "--iv", iv] + (["--aad", aad] if aad else [])
     else:
-        print(PROMPTS["mono_kept"])
+        print(_style(PROMPTS["mono_kept"], "90"))
     return ["--mono", *session.mono_secrets]
 
 
-def raw_arguments(ask: Ask) -> List[str]:
-    answer = ask_until(ask, PROMPTS["raw"], lambda a: None if a else "Giá trị này là bắt buộc")
-    data = clean_hex(answer)
-    if not (_HEX.match(data) and len(data) % 2 == 0):
-        return ["--file", answer]
-    tag = ask_until(ask, PROMPTS["tag"], hex_check((16,), "Tag-Reference", optional=True))
-    return ["--data", data] + (["--op", "decrypt", "--tag", clean_hex(tag)] if tag else [])
+def _strip_quotes(text: str) -> str:
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        return text[1:-1].strip()
+    return text
+
+
+def _resolve_file(answer: str) -> Optional[Path]:
+    for candidate in (Path(answer), _APP_ROOT / answer):
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def parse_testcase(path: Path) -> Tuple[Optional[List[str]], Optional[str]]:
+    """Reads a key=value raw test-case file. Returns (None, None) when `path` is an ordinary data file."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, None
+
+    fields: Dict[str, str] = {}
+    for line in text.splitlines():
+        clean = line.split("#", 1)[0].strip()
+        if not clean:
+            continue
+        if "=" not in clean:
+            return None, None
+        name, value = clean.split("=", 1)
+        key_name = name.strip().lower()
+        if key_name not in _CASE_FIELDS:
+            return None, None
+        fields[key_name] = value.strip()
+
+    if not _CASE_REQUIRED.issubset(fields):
+        return None, None
+
+    checks = (
+        ("data", range(1, 241), "Dữ liệu", False),
+        ("key", (16, 32), "Cipherkey", False),
+        ("iv", (12,), "IV", False),
+        ("aad", range(1, 241), "AAD", True),
+        ("tag", (16,), "Tag-Reference", True),
+    )
+    for field_name, sizes, label, optional in checks:
+        complaint = hex_check(sizes, label, optional=optional)(fields.get(field_name, ""))
+        if complaint:
+            return None, f"{path.name}: {complaint}"
+
+    tag = clean_hex(fields.get("tag", ""))
+    op = fields.get("op", "").lower() or ("decrypt" if tag else "encrypt")
+    if op not in ("encrypt", "decrypt"):
+        return None, f"{path.name}: op phải là encrypt hoặc decrypt"
+    if op == "decrypt" and not tag:
+        return None, f"{path.name}: giải mã cần có tag"
+    if op == "encrypt" and tag:
+        return None, f"{path.name}: mã hoá không dùng tag"
+
+    args = ["--data", clean_hex(fields["data"])]
+    if op == "decrypt":
+        args += ["--op", "decrypt", "--tag", tag]
+    args += ["--key", clean_hex(fields["key"]), "--iv", clean_hex(fields["iv"])]
+    aad = clean_hex(fields.get("aad", ""))
+    if aad:
+        args += ["--aad", aad]
+    return args, None
+
+
+def raw_arguments(ask: Ask) -> Tuple[List[str], bool]:
+    """Returns CLI arguments for `raw` and True when a test-case file already supplied key, IV and AAD."""
+    while True:
+        answer = _strip_quotes(ask_until(ask, PROMPTS["raw"], lambda a: None if a else "Giá trị này là bắt buộc"))
+        data = clean_hex(answer)
+        if _HEX.match(data) and len(data) % 2 == 0:
+            tag = ask_until(ask, PROMPTS["tag"], hex_check((16,), "Tag-Reference", optional=True))
+            return ["--data", data] + (["--op", "decrypt", "--tag", clean_hex(tag)] if tag else []), False
+        resolved = _resolve_file(answer)
+        if resolved is not None:
+            case_args, complaint = parse_testcase(resolved)
+            if complaint:
+                print(_style(f"  ! {complaint}", "91"))
+                continue
+            if case_args is not None:
+                print(_style(f"  · Nạp test case từ {resolved.name}", "90"))
+                return case_args, True
+            return ["--file", str(resolved)], False
+        return ["--file", answer], False
 
 
 def secret_arguments(ask: Ask, session: Session) -> Tuple[List[str], Tuple[str, str]]:
@@ -228,7 +337,7 @@ def secret_arguments(ask: Ask, session: Session) -> Tuple[List[str], Tuple[str, 
         iv = clean_hex(ask_until(ask, PROMPTS["iv"], hex_check((12,), "IV")))
         if (key, iv[:16]) not in session.used:
             break
-        print("  ! IV trùng 8 byte đầu với lần chạy trước cùng key, bộ đếm sẽ lặp. Đổi 8 byte đầu của IV.")
+        print(_style("  ! IV trùng 8 byte đầu với lần chạy trước cùng key, bộ đếm sẽ lặp. Đổi 8 byte đầu của IV.", "91"))
     aad = clean_hex(ask_until(ask, PROMPTS["aad"], hex_check(range(1, 241), "AAD", optional=True)))
     return ["--key", key, "--iv", iv] + (["--aad", aad] if aad else []), (key, iv[:16])
 
@@ -245,13 +354,16 @@ def ask_round(ask: Ask, session: Session) -> Optional[Tuple[List[str], Optional[
     sim = ask_sim(ask, session, mode)
     if mode == "showcase":  # Its scenes make their own keys
         return ["showcase", *link_arguments(ask, session, sim)], None
+    has_secrets = False
     if mode == "camera":
         options = camera_arguments(ask, session)
     elif mode == "image":
         options = image_arguments(ask)
     else:
-        options = raw_arguments(ask)
+        options, has_secrets = raw_arguments(ask)
     arguments = [mode, *options, *link_arguments(ask, session, sim)]
+    if has_secrets:
+        return arguments, None
     if session.mono:
         return arguments + mono_arguments(ask, session), None
     secrets, pair = secret_arguments(ask, session)

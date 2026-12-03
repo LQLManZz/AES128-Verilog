@@ -173,3 +173,20 @@ def test_the_window_is_destroyed_even_if_stop_raises_something_unexpected(monkey
     with pytest.raises(RuntimeError):
         shell.Shell([scene], {}, "software model").run()
     assert window.closed
+
+
+def test_showcase_cli_starts_at_requested_scene_and_shows_link(monkeypatch):
+    from host.cli import main
+
+    ran = []
+
+    def fake_run(self):
+        ran.append((self._initial, self.scene.title, self._subtitle))
+
+    monkeypatch.setattr(shell.Shell, "run", fake_run)
+    assert main(["showcase", "meter", "--sim", "model"]) == 0
+    assert main(["--advanced", "showcase", "--scene", "firmware", "--link", "spi30", "--sim", "model"]) == 0
+    assert ran == [
+        (1, "Công tơ điện", "uart12m · SIM (model)"),
+        (2, "Cập nhật firmware", "spi30 · SIM (model)"),
+    ]

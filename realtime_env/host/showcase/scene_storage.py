@@ -22,7 +22,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .. import links, run_log
-from ..camera_view import _BACKGROUND, _BAD, _CARD, _GAP, _GOOD, _MUTED, _TEXT, _WARN, cipher_panel, load_font
+from ..camera_view import (_ACCENT, _BACKGROUND, _BAD, _CARD, _DIVIDER, _GAP, _GOOD, _MUTED, _TEXT, _WARN,
+                           cipher_panel, draw_card, draw_pill, draw_progress_bar, load_font)
 from . import attacker, frame, metrics, nonce
 from .shell import SCENE_HEIGHT, WIDTH
 
@@ -38,7 +39,7 @@ _PAD = 14
 _PANEL = (_CARD_WIDTH - 2 * _PAD, (_CARD_WIDTH - 2 * _PAD) * 3 // 4)
 _REDRAW_S = 0.5
 _ROWS = 7
-_TITLES = ("Camera ghi thẻ nhớ", "Thẻ nhớ (output/sdcard)", "Đầu ghi phát lại: IP kiểm từng đoạn")
+_TITLES = ("Ghi hình", "Thẻ nhớ", "Phát lại")
 _INFO_BYTES = 16
 
 
@@ -80,6 +81,8 @@ class Verdict:
 class StorageScene:
     key = "4"
     title = "Lưu trữ an toàn"
+    short_title = "Thẻ nhớ"
+    hints = "G ghi · P phát lại · S trộm thẻ · N thẻ mới · F sửa · D xoá · R đổi chỗ · I giả · Q thoát"
 
     def __init__(self, channel, counters: metrics.Counters, open_source: Optional[Callable[[], object]] = None,
                  folder: Path = CARD_FOLDER, key: Optional[bytes] = None, period_s: float = FRAME_PERIOD_S):
@@ -103,7 +106,8 @@ class StorageScene:
         self._result, self._result_ok = "Chờ đoạn đầu tiên (mỗi 10 giây, hoặc bấm G)", True
         self._image: Optional[np.ndarray] = None
         self._drawn_at = 0.0
-        self._fonts = {size: load_font(size) for size in (15, 19, 34)}
+        self._fonts = {size: load_font(size) for size in (13, 14, 15, 19)}
+        self._mono = load_font(13, mono=True)
         self._card_ready = False  # The card is wiped on first use, not when the showcase is built
         self._failure: Optional[Exception] = None  # Raised from compose(), so the shell resyncs the link
 
@@ -361,66 +365,73 @@ class StorageScene:
         return _GAP + index * (_CARD_WIDTH + _GAP)
 
     def _draw(self) -> np.ndarray:
-        base = np.full((SCENE_HEIGHT, WIDTH, 3), _BACKGROUND, dtype=np.uint8)
-        for index in range(3):
+        layer = Image.fromarray(np.full((SCENE_HEIGHT, WIDTH, 3), _BACKGROUND, dtype=np.uint8))
+        draw = ImageDraw.Draw(layer)
+        origin_tag = "FPGA" if self._origin == "[kit]" else "SIM"
+        tops = []
+        for index, title in enumerate(_TITLES):
             left = self._left(index)
-            base[_GAP:SCENE_HEIGHT - _GAP, left:left + _CARD_WIDTH] = _CARD
-        top = _GAP + 44
-        if self._live is not None:
-            self._paste(base, self._live, self._left(0) + _PAD, top)
+            right = origin_tag if index == 2 else ""
+            tops.append(draw_card(draw, (left, _GAP, left + _CARD_WIDTH - 1, SCENE_HEIGHT - _GAP - 1),
+                                  title=title, right=right, right_color=_GOOD if right == "FPGA" else _MUTED))
+        base = np.asarray(layer).copy()
+        top = tops[0] - 2
+        self._paste(base, self._live, self._left(0) + _PAD, top, _DIVIDER)
         if self._stolen and self.files():
             noise = cipher_panel(self.files()[-1].read_bytes()[:30000], _PANEL)
-            self._paste(base, noise, self._left(1) + _PAD, top)
+            self._paste(base, noise, self._left(1) + _PAD, top, _WARN)
         good = [v for v in self.verdicts if v.ok and v.plain]
+        play_picture = None
         if good:
             jpegs = unpack_frames(good[-1].plain)
-            picture = cv2.imdecode(np.frombuffer(jpegs[-1], dtype=np.uint8), cv2.IMREAD_COLOR) if jpegs else None
-            if picture is not None:
-                self._paste(base, picture, self._left(2) + _PAD, top)
+            play_picture = cv2.imdecode(np.frombuffer(jpegs[-1], dtype=np.uint8), cv2.IMREAD_COLOR) if jpegs else None
+        play_border = (_GOOD if self._result_ok else _BAD) if self.verdicts else _DIVIDER
+        self._paste(base, play_picture, self._left(2) + _PAD, top, play_border)
+
         layer = Image.fromarray(base)
         draw = ImageDraw.Draw(layer)
-        for index, title in enumerate(_TITLES):
-            draw.text((self._left(index) + _PAD, _GAP + _PAD), title, font=self._fonts[19], fill=_TEXT)
-        text_top = top + _PANEL[1] + 10
+        text_top = top + _PANEL[1] + 12
         self._draw_camera(draw, self._left(0) + _PAD, text_top)
-        self._draw_card(draw, self._left(1) + _PAD, top if not self._stolen else text_top)
+        self._draw_card(draw, self._left(1) + _PAD, tops[1] if not self._stolen else text_top)
         self._draw_player(draw, self._left(2) + _PAD, text_top)
         return np.asarray(layer).copy()
 
     @staticmethod
-    def _paste(base: np.ndarray, picture: np.ndarray, left: int, top: int) -> None:
-        base[top:top + _PANEL[1], left:left + _PANEL[0]] = cv2.resize(picture, _PANEL, interpolation=cv2.INTER_AREA)
+    def _paste(base: np.ndarray, picture: Optional[np.ndarray], left: int, top: int, border: tuple) -> None:
+        if picture is not None:
+            base[top:top + _PANEL[1], left:left + _PANEL[0]] = cv2.resize(picture, _PANEL, interpolation=cv2.INTER_AREA)
+        else:
+            base[top:top + _PANEL[1], left:left + _PANEL[0]] = _BACKGROUND
+        cv2.rectangle(base, (left - 1, top - 1), (left + _PANEL[0], top + _PANEL[1]), border, 1)
 
     def _draw_camera(self, draw: ImageDraw.ImageDraw, left: int, top: int) -> None:
-        draw.text((left, top), f"Đang ghi đoạn {self.next_segment}: {len(self._pending)}/{SEGMENT_FRAMES} khung "
-                               f"({self._source_name})", font=self._fonts[15], fill=_MUTED)
-        draw.text((left, top + 24), f"IP niêm phong từng chunk 240 B trước khi ghi {self._origin}",
-                  font=self._fonts[15], fill=_MUTED)
-        draw.text((left, SCENE_HEIGHT - _GAP - 52), "G ghi ngay  P phát lại  S trộm thẻ  N thẻ mới",
-                  font=self._fonts[15], fill=_MUTED)
-        draw.text((left, SCENE_HEIGHT - _GAP - 30), "F sửa 1 bit  D xóa đoạn  R đổi chỗ  I đoạn giả",
-                  font=self._fonts[15], fill=_MUTED)
+        right = left + _PANEL[0]
+        draw.text((left, top), f"Đoạn #{self.next_segment} · {self._source_name}", font=self._fonts[14], fill=_TEXT)
+        draw.text((right, top), f"{len(self._pending)}/{SEGMENT_FRAMES}", font=self._mono, fill=_MUTED, anchor="ra")
+        draw_progress_bar(draw, left, top + 28, _PANEL[0], 10, len(self._pending) / max(SEGMENT_FRAMES, 1), _ACCENT)
 
     def _draw_card(self, draw: ImageDraw.ImageDraw, left: int, top: int) -> None:
+        right = left + _PANEL[0]
         if self._stolen:
-            draw.text((left, top), "Kẻ trộm mở file cuối bằng máy khác: chỉ có nhiễu", font=self._fonts[15], fill=_WARN)
+            draw_pill(draw, left, top + 16, "TRỘM THẺ — chỉ thấy ciphertext", _WARN, size=12)
             return
         files = self.files()
         for row, path in enumerate(files[-_ROWS:]):
-            draw.text((left, top + row * 28), f"{path.name}  {path.stat().st_size // 1024} KB",
-                      font=self._fonts[15], fill=_TEXT)
+            y = top + row * 32
+            draw.text((left, y), path.name, font=self._mono, fill=_TEXT)
+            draw.text((right, y), f"{path.stat().st_size // 1024} KB", font=self._mono, fill=_MUTED, anchor="ra")
         if not files:
-            draw.text((left, top), "Thẻ trống", font=self._fonts[15], fill=_MUTED)
-        draw.text((left, SCENE_HEIGHT - _GAP - 52), f"{len(files)} file; mỗi chunk: AAD 32 B, ciphertext, tag 16 B",
-                  font=self._fonts[15], fill=_MUTED)
-        draw.text((left, SCENE_HEIGHT - _GAP - 30), "AAD: số đoạn, số chunk, tổng chunk, thời gian",
-                  font=self._fonts[15], fill=_MUTED)
+            draw.text((left, top), "Thẻ trống", font=self._fonts[14], fill=_MUTED)
+        draw.text((left, SCENE_HEIGHT - _GAP - 30), f"{len(files)}/{MAX_SEGMENTS} đoạn",
+                  font=self._mono, fill=_MUTED)
 
     def _draw_player(self, draw: ImageDraw.ImageDraw, left: int, top: int) -> None:
-        for row, verdict in enumerate(self.verdicts[-4:]):
-            draw.text((left, top + row * 24), f"{verdict.name} {verdict.text}".strip()[:52], font=self._fonts[15],
-                      fill=_GOOD if verdict.ok else _BAD)
-        draw.text((left, SCENE_HEIGHT - _GAP - 30), self._result[:60], font=self._fonts[15],
+        for row, verdict in enumerate(self.verdicts[-3:]):
+            y = top + row * 20
+            mark = "✓" if verdict.ok else "✕"
+            color = _GOOD if verdict.ok else _BAD
+            draw.text((left, y), f"{mark} {verdict.name} {verdict.text}".strip()[:52], font=self._fonts[13], fill=color)
+        draw.text((left, SCENE_HEIGHT - _GAP - 28), self._result[:56], font=self._fonts[13],
                   fill=_GOOD if self._result_ok else _BAD)
 
 

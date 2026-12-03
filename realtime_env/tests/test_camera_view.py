@@ -269,7 +269,7 @@ def test_the_status_bar_shows_what_reached_the_ip_per_second(view):
 
 
 def test_the_status_bar_turns_red_on_a_failed_tag(view):
-    assert view.status_items(camera.Recent(30.0, None), 2)[-1] == ("Tag", "2 khung lỗi", camera_view._BAD)
+    assert view.status_items(camera.Recent(30.0, None), 2)[-1] == ("Tag", "2 lỗi", camera_view._BAD)
 
 
 def test_a_picture_decoded_by_the_pipeline_is_shown_as_is(view, stats):
@@ -339,7 +339,7 @@ def test_a_frame_the_counter_refused_says_blocked_and_where_the_check_runs(view,
     view.publish(FrameResult(4, bytes(64), None, reason="Phát lại khung cũ", refused_by_counter=True))
     view.compose(None, stats, 0)
     assert "BỊ CHẶN" in texts and "Khung 4: Phát lại khung cũ" in texts
-    assert "IP xác thực IV, so bộ đếm ở host" in texts and "TAG FAIL" not in texts
+    assert camera_view.COUNTER_NOTE in texts and "TAG FAIL" not in texts
 
 
 def test_labels_replace_the_three_captions():
@@ -351,5 +351,10 @@ def test_captions_detail_the_frame_and_name_dropped_frames(view, stats):
     view.publish(FrameResult(7, bytes(2048), jpeg_of(filled(0, 0, 200)), key_frame=False))
     view.compose(None, stats, 0)
     first, second, third = view._captions(3)
-    assert first == ("Camera trực tiếp", "bỏ 3 khung")
-    assert second == ("Ciphertext", "khung 7 (P) · 2.0 KB") and third[1].startswith("khung 7")
+    assert first == ("Camera trực tiếp", "bỏ 3")
+    assert second == ("Ciphertext", "#7 (P) · 2.0 KB") and third[1].startswith("#7")
+
+
+def test_status_items_use_vietnamese_latency_label(view):
+    labels = [label for label, _, _ in view.status_items(camera.Recent(30.0, 12.3, 0.5), 0)]
+    assert "Độ trễ p95" in labels and "RTT p95" not in labels
