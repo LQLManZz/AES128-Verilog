@@ -1,0 +1,197 @@
+# Microchip I/O Physical Design Constraints file
+
+# User I/O Constraints file 
+
+# Version: 2026.1 2026.1.0.17
+
+# Family: PolarFireSoC , Die: MPFS095T , Package: FCSG325
+
+# Date generated: Tue Dec  1 16:30:44 2026 
+
+
+# 
+# User Locked I/O Bank Settings
+# 
+
+
+# 
+# Unlocked I/O Bank Settings
+# The I/O Bank Settings can be locked by directly editing this file
+# or by making changes in the I/O Attribute Editor
+# 
+
+
+# 
+# User Locked I/O settings
+# 
+
+set_io -port_name clk  \
+    -pin_name R18      \
+    -fixed true        \
+    -DIRECTION INPUT
+
+
+set_io -port_name {ft_data[0]}  \
+    -pin_name D17               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[1]}  \
+    -pin_name D18               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[2]}  \
+    -pin_name A15               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[3]}  \
+    -pin_name B19               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[4]}  \
+    -pin_name B17               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[5]}  \
+    -pin_name B20               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[6]}  \
+    -pin_name B15               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name {ft_data[7]}  \
+    -pin_name B14               \
+    -fixed true                 \
+    -io_std LVCMOS33            \
+    -DIRECTION INOUT
+
+
+set_io -port_name ft_oe_n  \
+    -pin_name F20          \
+    -fixed true            \
+    -io_std LVCMOS33       \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name ft_rd_n  \
+    -pin_name F21          \
+    -fixed true            \
+    -io_std LVCMOS33       \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name ft_rxf_n  \
+    -pin_name F19           \
+    -fixed true             \
+    -io_std LVCMOS33        \
+    -DIRECTION INPUT
+
+
+set_io -port_name ft_siwu_n  \
+    -pin_name E21            \
+    -fixed true              \
+    -io_std LVCMOS33         \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name ft_txe_n  \
+    -pin_name A19           \
+    -fixed true             \
+    -io_std LVCMOS33        \
+    -DIRECTION INPUT
+
+
+set_io -port_name ft_wr_n  \
+    -pin_name G18          \
+    -fixed true            \
+    -io_std LVCMOS33       \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name led_busy  \
+    -pin_name T18           \
+    -fixed true             \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name led_done  \
+    -pin_name V17           \
+    -fixed true             \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name {led_unused[0]}  \
+    -pin_name U20                  \
+    -fixed true                    \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name {led_unused[1]}  \
+    -pin_name U21                  \
+    -fixed true                    \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name {led_unused[2]}  \
+    -pin_name AA18                 \
+    -fixed true                    \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name {led_unused[3]}  \
+    -pin_name V16                  \
+    -fixed true                    \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name {led_unused[4]}  \
+    -pin_name U15                  \
+    -fixed true                    \
+    -DIRECTION OUTPUT
+
+
+set_io -port_name rst_n  \
+    -pin_name T19        \
+    -fixed true          \
+    -DIRECTION INPUT
+
+
+
+# 
+# Dedicated Peripheral I/O Settings
+# 
+
+
+# 
+# Unlocked I/O settings
+# The I/Os in this section are unplaced or placed but are not locked
+# the other listed attributes have been applied
+# 
+
+
+#
+#Ports using Dedicated Pins
+
+#
+

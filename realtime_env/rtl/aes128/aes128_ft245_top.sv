@@ -39,8 +39,9 @@ module aes128_ft245_top (
     CLKINT u_ft_clk_buffer (.A(ft_clkout), .Y(ft_clk_global));
 
     aes_ft245_wrapper #(
-        .KEY_BITS (128),
-        .SYNC_FIFO(1'b1)
+        .KEY_BITS      (128),
+        .SYNC_FIFO     (1'b1),
+        .SIWU_IDLE_CLKS(0)      // Experiment: SIWU# never strobed, the latency timer flushes
     ) u_ft245 (
         .clk     (clk_global),
         .ft_clk  (ft_clk_global),
