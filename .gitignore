@@ -1,38 +1,110 @@
-.agents
-.claude
-.obsidian
-*.bkp
-.codexignore
-skills-lock.json
-skills
-tokkkk.txt
-Lint*Checking*.md
-Spec*Validation*.md
-fix-notes.md
-AES-GCM-Libero
-edaplayground
-*.log
-*.tcl
+# ==============================================================================
+# Whitelist .gitignore — Ignore everything by default
+# ==============================================================================
+*
+
+# Allow directory traversal only inside project trees
+!RTL/
+!RTL/**/
+!References/
+!References/**/
+!docs/
+!docs/**/
+!edaplayground/
+!edaplayground/**/
+!Quang Long/
+!Quang Long/**/
+!realtime_env/
+!realtime_env/docs/
+!realtime_env/docs/**/
+!realtime_env/host/
+!realtime_env/host/**/
+!realtime_env/input/
+!realtime_env/rtl/
+!realtime_env/rtl/**/
+!realtime_env/tests/
+!realtime_env/tests/**/
+
+# ==============================================================================
+# Git metadata
+# ==============================================================================
+!.gitignore
+!realtime_env/.gitignore
+!realtime_env/input/.gitkeep
+
+# ==============================================================================
+# General project Markdown documentation (explicit whitelist)
+# Any other *.md files (e.g. hardware credentials, camera-imou.md, scratch notes,
+# Lint Checking.md, Spec Validation.md, fix-notes.md) stay ignored by default.
+# ==============================================================================
+!README.md
+!docs/presentation_readiness.md
+!edaplayground/README.md
+!Quang Long/**/*.md
+!realtime_env/README.md
+!realtime_env/INSTRUCTIONS.md
+!realtime_env/docs/architecture.md
+!realtime_env/docs/design_review_report.md
+!realtime_env/docs/ft232h_interfaces.md
+!realtime_env/docs/fx2lp_feasibility.md
+!realtime_env/docs/integration_guide.md
+!realtime_env/docs/menu_redesign_plan.md
+!realtime_env/docs/protocol.md
+!realtime_env/docs/showcase.md
+!realtime_env/docs/showcase_design.md
+!realtime_env/docs/showcase_plan.md
+!realtime_env/docs/update_log.md
+!realtime_env/docs/update_report.md
+!realtime_env/docs/variant_compatibility_matrix.md
+
+# ==============================================================================
+# Project source code, RTL, tests, and assets
+# ==============================================================================
+# Core RTL & testbenches
+!RTL/**/*.sv
+
+# Reference standards & golden models
+!References/*.pdf
+!References/*.c
+
+# Project reports
+!docs/*.pdf
+
+# Standalone EDA Playground files
+!edaplayground/**/*.sv
+
+# Hardware design diagrams & media
+!Quang Long/**/*.drawio
+!Quang Long/**/*.png
+!Quang Long/**/*.jpg
+
+# Realtime environment (Python host, tests, FPGA wrappers & constraints)
+!realtime_env/main.py
+!realtime_env/requirements.txt
+!realtime_env/host/**/*.py
+!realtime_env/tests/**/*.py
+!realtime_env/docs/**/*.png
+!realtime_env/docs/**/*.jpg
+!realtime_env/rtl/**/*.sv
+!realtime_env/rtl/**/*.pdc
+!realtime_env/rtl/**/*.sdc
+!realtime_env/rtl/**/*.f
+!realtime_env/rtl/**/*.do
 !realtime_env/rtl/common/*.tcl
-*.bak
-# ESP32-S3 bench: Wi-Fi password, camera captures, generated tools
-test/
-# Simulation / tool artifacts
-*.vcd
-*.wlf
-*.fst
-*.vvp
-*.jou
-*.wdb
-*.vstf
-work/
-transcript
-modelsim.ini
-xsim.dir/
-.Xil/
-*.pb
-__pycache__/
+
+# ==============================================================================
+# Explicit exclusions inside whitelisted trees (safety net)
+# ==============================================================================
+**/__pycache__/
 *.pyc
-.vscode/
-.DS_Store
-Thumbs.db
+*.bak
+*.bkp
+*.log
+*secret*
+*password*
+*credential*
+*camera-imou*
+realtime_env/demo/
+realtime_env/output/
+realtime_env/logs/
+realtime_env/esp32_bridge/
