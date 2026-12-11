@@ -65,8 +65,10 @@ module CU(
                         else
                             Next = WAIT_AAD;
                     end
-                    else 
-                        Next = FINISH;
+                    else begin
+                        if(!start)
+                            Next = IDLE;
+                    end
                 end
             end
             WAIT_TAG_REF: begin
