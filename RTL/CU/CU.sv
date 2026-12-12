@@ -79,8 +79,12 @@ module CU(
                 if(no_AAD)
                     Next = WAIT_DATA;
                 else begin
-                    if(load_AAD)
-                        Next = LOAD_AAD;
+                    if(load_AAD) begin
+                        if(AAD_last)
+                            Next = WAIT_DATA;
+                        else
+                            Next = LOAD_AAD;
+                    end
                 end
             end
             LOAD_AAD: begin
@@ -88,8 +92,12 @@ module CU(
                     Next = WAIT_DATA;
             end
             WAIT_DATA: begin
-                if(load_data)
-                    Next = LOAD_DATA;
+                if(load_data) begin
+                    if(data_in_last)
+                        Next = WAIT_PROCESS_FINISH;
+                    else
+                        Next = LOAD_DATA;
+                end
             end
             LOAD_DATA: begin
                 if(data_in_last)
