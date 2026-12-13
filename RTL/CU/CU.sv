@@ -58,17 +58,11 @@ module CU(
                     Next = WAIT_H_CAL;
             end
             WAIT_H_CAL: begin
-                if(H_loaded) begin
-                    if(IV_loaded) begin
-                        if(!tag_ref_loaded&&mode)
-                            Next = WAIT_TAG_REF;
-                        else
-                            Next = WAIT_AAD;
-                    end
-                    else begin
-                        if(!start)
-                            Next = IDLE;
-                    end
+                if(H_loaded && IV_loaded) begin
+                    if(!tag_ref_loaded&&mode)
+                        Next = WAIT_TAG_REF;
+                    else
+                        Next = WAIT_AAD;
                 end
             end
             WAIT_TAG_REF: begin

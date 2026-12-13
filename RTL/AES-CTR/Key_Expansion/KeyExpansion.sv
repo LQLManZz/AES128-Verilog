@@ -19,8 +19,10 @@ module KeyExpansion (
       for (i = 0; i <= 10; i++) begin
         round_key[i] <= 128'h0;
       end
-    end else if (expansion_en) begin
-      round_key[0] <= cipher_key;
+    end else if (expansion_en && !expansion_finish) begin
+      if (first_rkey) begin
+        round_key[0] <= cipher_key;
+      end
       case (round_index)
         4'd0: round_key[1] <= next_key;
         4'd1: round_key[2] <= next_key;
