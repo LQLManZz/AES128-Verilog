@@ -215,3 +215,19 @@
   - Libero 2026.1, post-layout, ba corner: cả 4 root đạt setup và hold. Tài nguyên: `aes256_ft245_top` 35 564 4LUT / 8 802 DFF, `aes128_ft245_top` 28 103 / 7 258, `aes256_ft245_async_top` 33 398 / 8 732, `aes128_ft245_async_top` 26 536 / 7 188.
   - `export_bitstreams.tcl` đã ghi bốn job vào `AES-GCM-Libero/bitstreams/`. Mô phỏng RTL không đổi: ảnh 64×64 AES-256 1,239 ms (`ft245`) và 4,067 ms (`ft245a`); selftest RTL AES-256 4/4, AES-128 3/3 PASS.
   - Chưa nạp lên kit.
+
+---
+
+## Update Entry: 2026-12-18 — Sao lưu cách chạy SD 1-bit vào `realtime_env/kit`
+- **Date:** 2026-12-18
+- **Changed Files:**
+  - `realtime_env/kit/README.md`, `realtime_env/kit/kit_handoff.md` (Created)
+  - `realtime_env/kit/sd1bit/` (Created): script build/nạp HSS, `hss/hss_1bit.patch`, `hss/hss.config`, `hss_1bit_envm.job`, `hss-envm-wrapper.mpfs-disco-kit.hex`, `uboot_1bit_gpt.bin`, script YMODEM/TFTP/kiểm thử Linux
+  - `realtime_env/kit/phy_diag/` (Created): RTL, ràng buộc, script chẩn đoán PHY VSC8221
+  - `.gitignore`
+- **Reason:** Các file chỉ nằm trong thư mục scratch của một agent khác; mất thư mục đó là mất cách khôi phục kit.
+- **Impact Summary:**
+  - Discovery Kit REV 2 hở mạch DAT2 tại `J17` pin 1, nên HSS, U-Boot và Linux chạy SD 1-bit 25 MHz. README ghi cách nạp lại `hss_1bit_envm.job`, ghi lại thẻ SD (YMODEM U-Boot + TFTP `gzwrite`) và build lại HSS từ tag `v2025.03` (`9c723d0`) cộng patch.
+  - Quy tắc: không nạp `discovery_reference*.job` hay job có HSS gốc vào ENVM; design mới chỉ export FABRIC + SNVM.
+  - `disco_1bit.wic.gz` (177 MiB) và `phy_diag_top.job` chỉ giữ trên máy, `.gitignore` vẫn chặn. Bản clone HSS, reference design, `fpexpress/` và log đã chuyển sang `C:\Users\long5\Documents\TKVM\kit_backup\2026-12-18\`.
+  - Không đổi RTL hay host. Kit không bị nạp lại trong đợt này.

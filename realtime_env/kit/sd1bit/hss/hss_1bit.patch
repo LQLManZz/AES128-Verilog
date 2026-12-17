@@ -1,0 +1,82 @@
+diff --git a/application/rules.mk b/application/rules.mk
+index ac2702d..284e7e6 100644
+--- a/application/rules.mk
++++ b/application/rules.mk
+@@ -56,7 +56,7 @@ PLATFORM_RISCV_ISA=rv64imac
+ 
+ CORE_CFLAGS+=$(MCMODEL) -mstrict-align
+ 
+-CORE_CFLAGS+=-mabi=$(PLATFORM_RISCV_ABI) -march=$(PLATFORM_RISCV_ISA)
++CORE_CFLAGS+=-mabi=$(PLATFORM_RISCV_ABI) -march=$(PLATFORM_RISCV_ISA)_zicsr_zifencei
+ 
+ # Debug options
+ CORE_CFLAGS+=-g3 -DDEBUG -pipe -grecord-gcc-switches
+@@ -66,7 +66,7 @@ VENDOR_STRING=$(shell git describe --tags 2> /dev/null || echo "unknown")
+ CORE_CFLAGS+=-DVENDOR_STRING="$(VENDOR_STRING)"
+ 
+ # Warning / Code Quality
+-CORE_CFLAGS+=-Wall -Werror -Wshadow -fno-builtin -fno-builtin-printf \
++CORE_CFLAGS+=-Wall -Wno-error -Wshadow -fno-builtin -fno-builtin-printf \
+    -fomit-frame-pointer -Wredundant-decls -Wall -Wundef -Wwrite-strings -fno-strict-aliasing \
+    -fno-common -Wendif-labels -Wmissing-include-dirs -Wempty-body -Wformat=2 -Wformat-security \
+    -Wformat-y2k -Winit-self -Wignored-qualifiers -Wold-style-declaration -Wold-style-definition \
+@@ -95,7 +95,7 @@ CORE_CFLAGS+=-Wmissing-prototypes
+ CFLAGS=-std=c11 $(CORE_CFLAGS) $(PLATFORM_CFLAGS) -Wmissing-prototypes
+ 
+ # separate flags for C files that need GCC Extensions...
+-CFLAGS_GCCEXT=$(CORE_CFLAGS) $(PLATFORM_CFLAGS)
++CFLAGS_GCCEXT=-std=gnu11 $(CORE_CFLAGS) $(PLATFORM_CFLAGS)
+ #OPT-y=-O2
+ #OPT-y+=-Os -funroll-loops -fpeel-loops -fgcse-sm -fgcse-las
+ OPT-y+=-Os -fno-strict-aliasing
+diff --git a/services/mmc/mmc_api.c b/services/mmc/mmc_api.c
+index 776d5c8..a88642c 100644
+--- a/services/mmc/mmc_api.c
++++ b/services/mmc/mmc_api.c
+@@ -122,7 +122,7 @@ static bool mmc_init_common(mss_mmc_cfg_t *p_mmcConfig)
+     }
+ 
+     if (retval != MSS_MMC_INIT_SUCCESS) {
+-        //mHSS_DEBUG_PRINTF(LOG_ERROR, "MSS_MMC_init() returned unexpected %d\n", retval);
++        mHSS_DEBUG_PRINTF(LOG_ERROR, "MSS_MMC_init() returned unexpected %d\n", retval);
+     } else {
+         result = true;
+     }
+@@ -181,13 +181,13 @@ static bool mmc_init_sdcard(void)
+     static mss_mmc_cfg_t sdcardConfig =
+     {
+         .card_type = MSS_MMC_CARD_TYPE_SD,
+-        .data_bus_width = MSS_MMC_DATA_WIDTH_4BIT,
++        .data_bus_width = MSS_MMC_DATA_WIDTH_1BIT,
+ #if IS_ENABLED(CONFIG_SERVICE_MMC_DEFAULT_SPEED)
+         .bus_speed_mode = MSS_SDCARD_MODE_DEFAULT_SPEED,
+ #else
+         .bus_speed_mode = MSS_SDCARD_MODE_HIGH_SPEED,
+ #endif
+-        .clk_rate = MSS_MMC_CLOCK_50MHZ,
++        .clk_rate = MSS_MMC_CLOCK_25MHZ,
+     };
+ 
+ 
+@@ -232,7 +232,7 @@ bool HSS_MMCInit(void)
+ 
+ #if defined(CONFIG_SERVICE_MMC_MODE_SDCARD)
+     if ((mmc_selectedMedium == MMC_SELECT_SDCARD_ONLY) || (mmc_selectedMedium == MMC_SELECT_SDCARD_FALLBACK_EMMC)) {
+-        mHSS_DEBUG_PRINTF(LOG_STATUS, "Attempting to select SDCARD ... ");
++        mHSS_DEBUG_PRINTF(LOG_STATUS, "Attempting to select SDCARD (1-bit) ... ");
+         mmc_initialized = mmc_init_sdcard();
+         mHSS_DEBUG_PRINTF_EX("%s\n", mmc_initialized ? "Passed" : "Failed");
+     }
+diff --git a/services/ymodem/ymodem_protocol.c b/services/ymodem/ymodem_protocol.c
+index 71030ff..67c296f 100644
+--- a/services/ymodem/ymodem_protocol.c
++++ b/services/ymodem/ymodem_protocol.c
+@@ -93,7 +93,7 @@ static int16_t getchar_with_timeout_(int32_t timeout_sec)
+ 
+ static void putchar_(uint8_t tx_byte)
+ {
+-    MSS_UART_polled_tx(g_my_uart, &tx_byte, 1);
++    MSS_UART_polled_tx(HSS_UART_GetInstance(HSS_HART_E51), &tx_byte, 1);
+ }
+ 
+ ///////////////////////////////////////////////////////////////////////////////////////////////////

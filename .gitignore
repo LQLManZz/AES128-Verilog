@@ -20,6 +20,8 @@
 !realtime_env/host/
 !realtime_env/host/**/
 !realtime_env/input/
+!realtime_env/kit/
+!realtime_env/kit/**/
 !realtime_env/rtl/
 !realtime_env/rtl/**/
 !realtime_env/tests/
@@ -91,6 +93,21 @@
 !realtime_env/rtl/**/*.f
 !realtime_env/rtl/**/*.do
 !realtime_env/rtl/common/*.tcl
+
+# Discovery Kit 1-bit SD workaround (big images disco_1bit.wic.gz, phy_diag_top.job stay local)
+!realtime_env/kit/**/*.md
+!realtime_env/kit/**/*.py
+!realtime_env/kit/**/*.sh
+!realtime_env/kit/**/*.tcl
+!realtime_env/kit/**/*.pdc
+!realtime_env/kit/**/*.sdc
+!realtime_env/kit/**/*.sv
+!realtime_env/kit/**/*.cfg
+!realtime_env/kit/**/*.patch
+!realtime_env/kit/sd1bit/hss/hss.config
+!realtime_env/kit/sd1bit/hss-envm-wrapper.mpfs-disco-kit.hex
+!realtime_env/kit/sd1bit/hss_1bit_envm.job
+!realtime_env/kit/sd1bit/uboot_1bit_gpt.bin
 
 # ==============================================================================
 # Explicit exclusions inside whitelisted trees (safety net)

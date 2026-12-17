@@ -1,0 +1,11 @@
+set_iobank -bank_name Bank0 -vcci 1.80 -fixed true -update_iostd true
+set_iobank -bank_name Bank1 -vcci 2.50 -fixed true -update_iostd true
+
+set_io -port_name clk               -pin_name R18 -fixed true -io_std LVCMOS18 -DIRECTION INPUT
+set_io -port_name uart_rx           -pin_name W21 -fixed true -io_std LVCMOS18 -DIRECTION INPUT
+set_io -port_name uart_tx           -pin_name Y21 -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT
+
+set_io -port_name mdio              -pin_name D16 -fixed true -io_std LVCMOS25 -DIRECTION INOUT
+set_io -port_name mdc               -pin_name D15 -fixed true -io_std LVCMOS25 -DIRECTION OUTPUT
+set_io -port_name vsc_resetn        -pin_name A14 -fixed true -io_std LVCMOS25 -DIRECTION OUTPUT
+set_io -port_name vsc_txdis_sresetn -pin_name E20 -fixed true -io_std LVCMOS25 -DIRECTION OUTPUT
