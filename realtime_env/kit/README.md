@@ -96,4 +96,4 @@ Sau đó `make_bm1_hex.py` tạo HEX, `export_envm.tcl` (cần project `phy_diag
 
 ## Không có trong git
 
-`disco_1bit.wic.gz` (177 MiB) và `phy_diag_top.job` vượt hoặc gần giới hạn 100 MB của GitHub và build lại được, nên chỉ giữ trên máy. Bản clone HSS, reference design và thư mục `fpexpress/` đã chuyển sang `C:\Users\long5\Documents\TKVM\kit_backup\2026-12-18\`.
+`disco_1bit.wic.gz` (177 MiB) và `phy_diag_top.job` vượt hoặc gần giới hạn 100 MB của GitHub và build lại được, nên chỉ giữ trên máy. Bản clone HSS, reference design và thư mục `fpexpress/` đã chuyển sang `realtime_env\backups\kit_backup_2026-12-18\`.

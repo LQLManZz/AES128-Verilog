@@ -142,11 +142,39 @@ def test_the_ip_decrypts_are_counted_as_well(video):
     assert counters.ip_messages == 2 * counters.checked  # Each message: encrypted, then decrypted, by the IP
 
 
-def test_the_strip_writes_decimals_the_vietnamese_way(video):
-    scene = make_scene(video)
-    scene.stats.record(1.0, 600_000, link_mbps=2.345)
+def test_projector_palette_tokens_in_camera_view():
+    from host import camera_view
+    assert camera_view._BACKGROUND == (13, 9, 7)      # #07090D BGR
+    assert camera_view._CARD == (32, 21, 16)          # #101520 BGR
+    assert camera_view._SURFACE == (51, 34, 26)       # #1A2233 BGR
+    assert camera_view._DIVIDER == (85, 65, 51)       # #334155 BGR
+    assert camera_view._TEXT == (255, 255, 255)       # #FFFFFF BGR
+    assert camera_view._MUTED == (225, 213, 203)      # #CBD5E1 BGR
+    assert camera_view._BAD == (82, 82, 255)          # #FF5252 BGR
+
+
+def test_camera_scene_labels_hints_and_soc_strip(video):
+    counters = metrics.Counters()
+    counters.checked = counters.matched = 100
+    scene = scene_camera.CameraScene(str(video), 0, SIZE, links.ModelChannel(), counters, link="soc")
+    scene._origin = "[kit]"
+    assert scene_camera._LABELS == ("Camera", "Đám mây", "Sau giải mã")
+    assert scene.hints == "E: E2EE · F: Lật bit · R: Phát lại · I: Giả · 1-2: Cảnh · Q: Thoát"
     text = scene._numbers()
-    assert "Link 2,35 MB/s" in text and "." not in text
+    assert "SoC LAN · Key: TRNG" in text
+    assert "Chặn: 0" in text
+    assert "Tag GCM: 100/100 (100%)" in text
+    assert "Link " not in text
+
+
+def test_camera_scene_non_soc_strip_shows_link_without_trng(video):
+    counters = metrics.Counters()
+    counters.checked = 1000
+    counters.matched = 999
+    scene = scene_camera.CameraScene(str(video), 0, SIZE, links.ModelChannel(), counters, link="uart12m")
+    text = scene._numbers()
+    assert "SIM" in text and "Key: TRNG" not in text
+    assert "Tag GCM: 999/1000 (99%)" in text
 
 
 def test_attack_verdicts_go_to_the_run_log(video, tmp_path):
@@ -190,3 +218,45 @@ def test_attacks_from_the_relay_machine_are_blocked(video):
         scene.stop()
         wire.close()
         server.close()
+
+
+def test_soc_link_camera_uses_16k_lan_chunks_and_blocks_attacks(video):
+    counters = metrics.Counters()
+    scene = scene_camera.CameraScene(str(video), 0, SIZE, links.ModelChannel(), counters, codec="jpeg",
+                                     replay_after_s=0.0, link="soc")
+    scene.start()
+    try:
+        scene.on_key("e")
+        wait_until(lambda: scene.stats.frames >= 4)
+        # 16 KiB chunks mean each JPEG frame is only 1-3 GCM messages instead of dozens of 240 B chunks
+        assert counters.checked <= scene.stats.frames * 3
+        assert counters.matched == counters.checked > 0
+        for key in "fri":
+            scene.on_key(key)
+        wait_until(lambda: counters.total_blocked >= 3)
+        assert counters.blocked["flip"] >= 1 and counters.blocked["replay"] >= 1 and counters.blocked["inject"] >= 1
+    finally:
+        scene.stop()
+
+
+def test_full_hd_16_9_panel_matches_shell_width_and_zero_preroll_on_soc(video):
+    from host.camera_view import panel_size
+    from host.showcase import shell
+
+    assert panel_size((640, 480)) == (480, 360)
+    assert panel_size((1920, 1080)) == (624, 351)
+    counters = metrics.Counters()
+    scene = scene_camera.CameraScene(str(video), 0, (1920, 1080), links.ModelChannel(), counters,
+                                     codec="jpeg", link="soc")
+    scene.start()
+    try:
+        plain = scene.compose()
+        assert plain.shape[1] == 3 * 624 + 4 * 8  # 1904 px native full-width on 1920x1080
+        scene.on_key("e")
+        assert scene._stream.preroll == 0
+        assert scene._view._playback._period == 0.0
+        wait_until(lambda: scene.stats.frames >= 2)
+        enc = scene.compose()
+        assert enc.shape == plain.shape
+    finally:
+        scene.stop()

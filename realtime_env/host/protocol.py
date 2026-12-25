@@ -9,6 +9,7 @@
 ===============================================================================
 """
 
+import struct
 from typing import List, Tuple
 
 # =============================================================================
@@ -75,9 +76,27 @@ CMD_ACKS = {
 BLOCK_BYTES     = 16
 MAX_DATA_BLOCKS = 15   # LENGTH is 8-bit and cnt_pt_blocks is 4-bit, so 16 blocks wrap to 0
 MAX_DATA_BYTES  = MAX_DATA_BLOCKS * BLOCK_BYTES
+# soc, socsw only (kit/soc_server, no FPGA parser): one GCM message may span several LOAD_PLAINTEXT
+# packets of at most MAX_DATA_BYTES, joined in order, and is answered by as many CIPHERTEXT packets
+MAX_LAN_BLOCKS  = 4096  # 64 KB, the most soc_server takes in one message
 
 DEFAULT_BAUD_RATE = 12_000_000  # uart12m: 10 clocks per bit of the 120 MHz UART clock
 BURST_MESSAGES    = 32         # Messages in flight: keeps both FIFOs of aes_gcm_engine from filling
+
+# =============================================================================
+# SoC Bulk Binary Framing (soc, socsw on TCP ports 5000/5001)
+# Non-colliding magic 0xB0 coexists with legacy 0x01..0x07 packets on the same port:
+#   Req : <BBBBHI (magic, flags[0=enc,1=dec], key_len[0/16/32], iv_len[12], aad_len, data_len)
+#         + key + iv + (tag_ref[16] if dec) + aad + data
+#   Resp: <BI (status[0=OK,1=VERIFY_FAIL,2=ERR_LEN], out_len)
+#         + (tag[16] if status in (0,1)) + (out[out_len] if status == 0)
+# =============================================================================
+BULK_MAGIC       = 0xB0
+BULK_OK          = 0
+BULK_VERIFY_FAIL = 1
+BULK_ERR_LEN     = 2
+BULK_REQ_STRUCT  = struct.Struct("<BBBBHI")
+BULK_RESP_STRUCT = struct.Struct("<BI")
 
 
 # =============================================================================

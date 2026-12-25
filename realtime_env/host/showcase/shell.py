@@ -6,6 +6,8 @@ A scene that fails with a link or value error is stopped and named in the footer
 `on_error` then runs (the showcase resyncs the link there). `on_exit` runs once when the window closes.
 """
 
+import ctypes
+import sys
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -24,11 +26,11 @@ SCENE_HEIGHT = 504        # The height of that window: a placeholder, and the ca
 TITLE_HEIGHT = 38
 FOOTER_HEIGHT = 36
 MESSAGE_S = 3.0
-_REDRAW_MS = 30
+_REDRAW_MS = 16  # ~60 Hz display poll: cuts post-decrypt wait jitter in half without pegging CPU
 _QUIT_KEYS = (ord("q"), ord("Q"), 27)
 _SCENE_ERRORS = (OSError, TimeoutError, ValueError)
-_HINT = "1-5 chọn cảnh · 0 Tổng kết · T Phụ lục · Q thoát"
-_SCREEN_HINT = "0 / T đóng màn phụ · 1-5 chọn cảnh · Q thoát"
+_HINT = "1-2 chọn cảnh · 0 Tổng kết · T Phụ lục · Q thoát"
+_SCREEN_HINT = "0 / T đóng màn phụ · 1-2 chọn cảnh · Q thoát"
 _PAD = 14
 
 Screens = Dict[str, Callable[[], np.ndarray]]
@@ -71,6 +73,31 @@ class Placeholder:
 
     def on_key(self, key: str) -> Optional[str]:
         return None
+
+
+def _screen_size() -> Optional[Tuple[int, int]]:
+    if sys.platform != "win32":
+        return None
+    try:
+        user32 = ctypes.windll.user32
+        w, h = int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+        return (w, h) if w > 0 and h > 0 else None
+    except Exception:
+        return None
+
+
+def _fit_window_size(frame_w: int, frame_h: int, screen: Optional[Tuple[int, int]]) -> Tuple[int, int]:
+    """Scales window to fill screen width while preserving exact frame aspect ratio."""
+    if not screen or frame_w <= 0 or frame_h <= 0:
+        return frame_w, frame_h
+    max_w = max(screen[0] - 24, 320)
+    max_h = max(screen[1] - 96, 240)
+    win_w = max_w
+    win_h = max(round(win_w * frame_h / frame_w), 1)
+    if win_h > max_h:
+        win_h = max_h
+        win_w = max(round(win_h * frame_w / frame_h), 1)
+    return win_w, win_h
 
 
 class Shell:
@@ -186,23 +213,23 @@ class Shell:
             self._screen = None if self._screen == name else name
 
     def _strip(self, name: str, height: int, parts: List[Tuple[int, str, int, tuple, str]],
-               bg: tuple = _BACKGROUND, top_line: bool = False) -> np.ndarray:
+               bg: tuple = _BACKGROUND, top_line: bool = False, width: int = WIDTH) -> np.ndarray:
         """Redraws text only when it changed: Pillow is the slow part."""
         key = tuple(parts)
         cached = self._strips.get(name)
-        if cached and cached[0] == key:
+        if cached and cached[0] == key and cached[1].shape[1] == width:
             return cached[1]
-        layer = Image.fromarray(np.full((height, WIDTH, 3), bg, dtype=np.uint8))
+        layer = Image.fromarray(np.full((height, width, 3), bg, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
         if top_line:
-            draw.line((0, 0, WIDTH - 1, 0), fill=_DIVIDER)
+            draw.line((0, 0, width - 1, 0), fill=_DIVIDER)
         for x, text, size, color, anchor in parts:
             draw.text((x, height // 2), text, font=self._fonts[size], fill=color, anchor=anchor)
         strip = np.asarray(layer)
         self._strips[name] = (key, strip)
         return strip
 
-    def _title_bar(self) -> np.ndarray:
+    def _title_bar(self, width: int = WIDTH) -> np.ndarray:
         """Minimal header: current scene/screen title on the left, link interface and mode on the right."""
         if self._screen == "0":
             title = "Tổng kết"
@@ -210,17 +237,17 @@ class Shell:
             title = "Phụ lục kỹ thuật"
         else:
             title = self.scene.title
-        key = (title, self._subtitle)
+        key = (width, title, self._subtitle)
         cached = self._strips.get("title")
         if cached and cached[0] == key:
             return cached[1]
-        layer = Image.fromarray(np.full((TITLE_HEIGHT, WIDTH, 3), _CARD, dtype=np.uint8))
+        layer = Image.fromarray(np.full((TITLE_HEIGHT, width, 3), _CARD, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
-        draw.line((0, TITLE_HEIGHT - 1, WIDTH - 1, TITLE_HEIGHT - 1), fill=_DIVIDER)
+        draw.line((0, TITLE_HEIGHT - 1, width - 1, TITLE_HEIGHT - 1), fill=_DIVIDER)
         middle = TITLE_HEIGHT // 2
         draw.text((_PAD, middle), title, font=self._bold_title, fill=_TEXT, anchor="lm")
         if self._subtitle:
-            draw.text((WIDTH - _PAD, middle), self._subtitle, font=self._mono_sub, fill=_MUTED, anchor="rm")
+            draw.text((width - _PAD, middle), self._subtitle, font=self._mono_sub, fill=_MUTED, anchor="rm")
         strip = np.asarray(layer)
         self._strips["title"] = (key, strip)
         return strip
@@ -240,31 +267,52 @@ class Shell:
         return _card(SCENE_HEIGHT, [(self.scene.title, 34, _TEXT), ("Cảnh đã dừng", 19, _BAD),
                                     ("Bấm số của cảnh để chạy lại", 15, _MUTED)], self._fonts)
 
-    def _footer(self) -> np.ndarray:
+    def _footer(self, width: int = WIDTH) -> np.ndarray:
         hint = _SCREEN_HINT if self._screen is not None else getattr(self.scene, "hints", _HINT)
         parts = [(_PAD, hint, 13, _MUTED, "lm")]
         note, color = (self._error, _BAD) if self._error else (
             (self._message, _ACCENT) if time.monotonic() < self._message_until else ("", _TEXT))
         if note:
-            parts.append((WIDTH - _PAD, note, 13, color, "rm"))
-        return self._strip("footer", FOOTER_HEIGHT, parts, bg=_BACKGROUND, top_line=True)
+            parts.append((width - _PAD, note, 13, color, "rm"))
+        return self._strip("footer", FOOTER_HEIGHT, parts, bg=_BACKGROUND, top_line=True, width=width)
 
     def compose(self) -> np.ndarray:
         body = self._body()
-        if body.shape[1] != WIDTH:
+        if body.shape[1] < WIDTH:
             body = cv2.resize(body, (WIDTH, max(round(body.shape[0] * WIDTH / body.shape[1]), 1)),
                               interpolation=cv2.INTER_AREA)
-        return np.vstack([self._title_bar(), body, self._footer()])
+        width = body.shape[1]
+        return np.vstack([self._title_bar(width), body, self._footer(width)])
 
     def run(self) -> None:
         """Runs on the main thread until q, Esc or the X button."""
         cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
-        cv2.resizeWindow(WINDOW, WIDTH, TITLE_HEIGHT + SCENE_HEIGHT + FOOTER_HEIGHT)
+        screen = _screen_size()
+        last_size: Optional[Tuple[int, int]] = None
+        positioned = False
         try:
             self._enter(self._initial)
             while True:
                 started = time.perf_counter()
-                cv2.imshow(WINDOW, self.compose())
+                frame = self.compose()
+                size = (frame.shape[1], frame.shape[0])
+                # Render 1:1 native pixels whenever the frame fits the screen (avoids Win32 nearest-neighbor blur)
+                if screen and (size[0] > screen[0] - 8 or size[1] > screen[1] - 72):
+                    win_w, win_h = _fit_window_size(size[0], size[1], screen)
+                    shown = cv2.resize(frame, (win_w, win_h), interpolation=cv2.INTER_AREA)
+                else:
+                    win_w, win_h = size
+                    shown = frame
+                cv2.imshow(WINDOW, shown)
+                if (win_w, win_h) != last_size:
+                    cv2.resizeWindow(WINDOW, win_w, win_h)
+                    if not positioned and screen:
+                        try:
+                            cv2.moveWindow(WINDOW, max((screen[0] - win_w) // 2, 0), 20)
+                        except cv2.error:
+                            pass
+                        positioned = True
+                    last_size = (win_w, win_h)
                 spent_ms = (time.perf_counter() - started) * 1e3
                 key = cv2.waitKey(max(_REDRAW_MS - int(spent_ms), 1))
                 if self._control is not None:

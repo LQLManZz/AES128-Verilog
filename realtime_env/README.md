@@ -77,8 +77,12 @@ python realtime_env/main.py --advanced selftest --aes 256 -p COM12
 | `uart12m` | 0,91 MB/s | USB-C J4, đã chạy trên kit |
 | `fx2` | 5,43 MB/s | Board CY7C68013A ở J10, USB 2.0, chưa nối board |
 | `spi30` | 3,16 MB/s | FT232H ở J5 |
+| `soc` | không có | IP trên fabric qua FIC0, PC nối kit bằng LAN J3, cần `kit/soc_server`. Tin 16 KB (mặc định của link LAN): 1 MB raw 1,95 MB/s phía PC, IP 19,9 MB/s trên kit (240 B: 0,59 và 1,53 MB/s). Kit đang chạy bitstream DMA (cửa sổ `0x6010_0000`); quay lại bản LED xem `kit/soc_server/README.md` |
+| `socsw` | không có | Golden model OpenSSL trên 1 lõi U54, cùng server. Tin 16 KB: 1 MB raw 1,49 MB/s phía PC, OpenSSL 4,9 MB/s trên kit |
 
 `uart2m` và `spi40` (ESP32-S3 qua Wi-Fi) đã bỏ từ 08/11/2026. `fx2` cần WinUSB trên FX2LP và `pyusb`; firmware được nạp vào RAM mỗi lần mở link. Xem mục 4 và 6 của [INSTRUCTIONS.md](INSTRUCTIONS.md).
+
+`soc` và `socsw` cần `--advanced` (menu 6 và 7), kit mặc định `--soc-host 169.254.36.90`, không có `--sim rtl`/`emu`. Key và IV của hai link này luôn lấy từ TRNG phần cứng của kit, không nhập tay. Menu mono (mặc định) đọc key một lần ở vòng đầu và giữ cả phiên, IV mới mỗi lần chạy; `--no-mono` thì key và IV mới mỗi lần. Hai link này gửi mỗi tin GCM 16 KB (`--chunk-blocks` 1..4096, mặc định 1024) trên nhiều gói 240 B; các link FPGA giữ nguyên 15 block/tin, từng byte như trước. Xem [kit/soc_server/README.md](kit/soc_server/README.md).
 
 Không cần phần cứng thì thêm một trong ba giá trị `--sim`:
 

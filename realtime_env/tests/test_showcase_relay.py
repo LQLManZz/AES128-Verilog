@@ -166,7 +166,7 @@ def test_showcase_gives_the_relay_to_every_scene_that_crosses_the_middle(monkeyp
     port = net[1]._address[1]
     assert cli.main(["showcase", "--sim", "model", "--control-port", "0", "--relay", f"127.0.0.1:{port}"]) == 0
     label = f"qua máy chuyển tiếp 127.0.0.1:{port}"
-    assert seen == [label, label, label, None, label]  # Storage has no middle: the card is in the camera
+    assert seen == [label, None]  # Camera crosses the relay; Stresstest talks directly to kit 1 Gbps race_server
     assert cli.main(["showcase", "--sim", "model", "--control-port", "0", "--relay", "127.0.0.1:nope"]) == 1
 
 

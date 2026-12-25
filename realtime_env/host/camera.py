@@ -26,6 +26,14 @@ _DEFAULT_FPS = 30       # What a camera means when it reports 0
 _STREAM_TIMEOUT_MS = 5000  # An IP camera silent this long is lost, rather than OpenCV's 30 s
 _RECONNECT_S = 1.0      # Between attempts to open a lost stream again
 _BADGES = {None: "FPGA", "model": "SIM", "emu": "EMU"}
+LAN_CAMERA_CHUNK_BLOCKS = 4095  # 65,520 B (~64 KiB) per GCM message on soc/socsw (max multiple of 16 fitting relay's uint16)
+
+
+def _chunk_plan(args) -> Tuple[int, bool]:
+    link = getattr(args, "link", "")
+    if link in LINKS and LINKS[link].transport == "tcp":
+        return LAN_CAMERA_CHUNK_BLOCKS, True
+    return MAX_DATA_BLOCKS, False
 
 
 class ReplayCapture:
@@ -178,9 +186,11 @@ def shown(source: Optional[str]) -> Optional[str]:
 def open_capture(source) -> "cv2.VideoCapture":
     if not is_stream(source):
         return cv2.VideoCapture(source)
-    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")  # UDP over WiFi tears frames
-    return cv2.VideoCapture(source, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, _STREAM_TIMEOUT_MS,
-                                                     cv2.CAP_PROP_READ_TIMEOUT_MSEC, _STREAM_TIMEOUT_MS])
+    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")  # TCP avoids Wi-Fi UDP tearing and max_delay=0 I-frame stalls
+    cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, _STREAM_TIMEOUT_MS,
+                                                    cv2.CAP_PROP_READ_TIMEOUT_MSEC, _STREAM_TIMEOUT_MS])
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap
 
 
 def open_source(source: Optional[str], index: int, realtime: bool = False, loop: bool = False, limit: float = 0.0):
@@ -335,6 +345,7 @@ class FrameStream:
                  tap: Optional[Callable[[Encrypted], List[Encrypted]]] = None,
                  accept: Optional[Callable[[Encrypted], Optional[str]]] = None):
         self._args, self._secrets, self._channel = args, secrets, channel
+        self._chunk_blocks, self._lan = _chunk_plan(args)
         self._source, self._stats, self._publish = source, stats, publish
         self._tap, self._accept = tap, accept  # Hooks: the tap may replace a frame by others, accept refuses one
         self.next_iv = secrets.iv  # The IV of the next frame to be sent
@@ -383,7 +394,8 @@ class FrameStream:
             frame = self._outgoing.get()
             if frame is None:
                 break
-            packets = framing.build_tx(frame.data, secrets.key, self.next_iv, secrets.aad)  # Here, so a dropped frame uses no IV
+            packets = framing.build_tx(frame.data, secrets.key, self.next_iv, secrets.aad,
+                                       self._chunk_blocks, self._lan)  # Here, so a dropped frame uses no IV
             key, messages = framing.split_tx(packets)
             started = time.perf_counter()
             responses = self._channel.exchange(packets, "camera").responses
@@ -420,7 +432,7 @@ class FrameStream:
             if encrypted is None:
                 break
             frame = encrypted.frame
-            layout = framing.Layout(len(frame.data), len(encrypted.messages), MAX_DATA_BLOCKS)
+            layout = framing.Layout(len(frame.data), len(encrypted.messages), self._chunk_blocks)
             cipher = framing.join_chunks(layout, [reply.data for reply in encrypted.replies])
             restored = self._restore(encrypted, layout)
             picture, decode_ms, tag = None, 0.0, "PASS"

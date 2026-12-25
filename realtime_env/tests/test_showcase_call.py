@@ -106,18 +106,13 @@ def test_a_bad_wav_is_a_value_error(tmp_path):
         scene_call.load_wav(path)
 
 
-def test_showcase_builds_the_storage_and_call_scenes_with_a_wav(monkeypatch, tmp_path):
-    from host.cli import main
-    from host.showcase import scene_storage, shell
+def test_call_scene_accepts_a_loaded_wav_directly(tmp_path):
     path = tmp_path / "voice.wav"
     with wave.open(str(path), "wb") as clip:
         clip.setnchannels(1)
         clip.setsampwidth(2)
         clip.setframerate(8000)
         clip.writeframes(np.zeros(800, dtype=np.int16).tobytes())
-    ran = []
-    monkeypatch.setattr(shell.Shell, "run", lambda self: ran.append(self))
-    assert main(["showcase", "--sim", "model", "--advanced", "--audio", str(path)]) == 0
-    storage, call = ran[0].scenes[3], ran[0].scenes[4]
-    assert isinstance(storage, scene_storage.StorageScene) and isinstance(call, scene_call.CallScene)
+    audio = scene_call.load_wav(path)
+    call = scene_call.CallScene(links.ModelChannel(), metrics.Counters(), audio)
     assert call._audio_name == "file WAV"

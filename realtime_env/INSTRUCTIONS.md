@@ -4,6 +4,8 @@ Tài liệu này dành cho build bitstream, nối dây và đưa lên PolarFire 
 
 **Trạng thái:** `uart12m` đã chạy trên kit. `fx2` (CY7C68013A) đã qua mô phỏng RTL với mô hình FX2LP, Verify Timing và đã có file nạp `aes256_fx2_top.job`, `aes128_fx2_top.job`, **chưa nối board**. `spi30` đã qua mô phỏng và Verify Timing, chưa nối board. `uart2m` và `spi40` (ESP32-S3) đã bỏ từ 08/11/2026. Xem mục 9 và 10.
 
+**SoC (18/12/2026):** `soc` (IP AES-GCM trên fabric qua FIC0) và `socsw` (OpenSSL trên RISC-V U54, golden model) đã chạy trên kit qua LAN J3: raw 64 KB, selftest và tamper PASS. Bitstream `aes_soc_led_fabric.job` chỉ chứa FABRIC + SNVM, giữ nguyên eNVM (HSS 1-bit). Cách chạy ở [kit/soc_server/README.md](kit/soc_server/README.md).
+
 ```
 uart12m:  FT4232HL kênh D ─► uart_rx, uart_tx (120 MHz) ─► uart_cdc_link ─┐
           (J4, W21/Y21)                                                    │

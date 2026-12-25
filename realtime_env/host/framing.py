@@ -9,7 +9,7 @@ from typing import Iterator, List, NamedTuple, Optional, Tuple
 from .packet_file import Packet
 from .protocol import (
     BLOCK_BYTES, CMD_ACKS, CMD_LOAD_AAD, CMD_LOAD_IV, CMD_LOAD_KEY, CMD_LOAD_PLAINTEXT,
-    CMD_LOAD_TAG_REF, CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BLOCKS, MAX_DATA_BYTES,
+    CMD_LOAD_TAG_REF, CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BLOCKS, MAX_DATA_BYTES, MAX_LAN_BLOCKS,
     RESP_AUTH_TAG, RESP_CIPHERTEXT, RESP_NAMES, RESP_VERIFY_RESULT, VERIFY_PASS,
 )
 
@@ -72,18 +72,25 @@ def advance_iv(iv: bytes, count: int) -> bytes:
     return iv[:_COUNTER_OFFSET] + counter.to_bytes(IV_BYTES - _COUNTER_OFFSET, "big")
 
 
+def packet_pieces(data: bytes) -> List[bytes]:
+    """Splits one message's data into packet payloads: a single one up to MAX_DATA_BYTES, as the FPGA needs."""
+    return [data[i:i + MAX_DATA_BYTES] for i in range(0, len(data), MAX_DATA_BYTES)] or [data]
+
+
 def chunk_count(byte_len: int, chunk_blocks: int = MAX_DATA_BLOCKS) -> int:
     return -(-byte_len // (chunk_blocks * BLOCK_BYTES))
 
 
 def build_tx(data: bytes, key: bytes, iv: bytes, aad: bytes = b"",
-             chunk_blocks: int = MAX_DATA_BLOCKS) -> List[Packet]:
+             chunk_blocks: int = MAX_DATA_BLOCKS, lan: bool = False) -> List[Packet]:
     """Builds the host -> FPGA stream for one piece of data.
 
-    The IV is the first chunk's, the AAD goes with the first chunk only.
+    The IV is the first chunk's, the AAD goes with the first chunk only. `lan` (soc, socsw) allows
+    chunks up to MAX_LAN_BLOCKS, each sent as several LOAD_PLAINTEXT packets.
     """
-    if not 1 <= chunk_blocks <= MAX_DATA_BLOCKS:
-        raise ValueError(f"chunk_blocks must be 1..{MAX_DATA_BLOCKS}, got {chunk_blocks}")
+    most = MAX_LAN_BLOCKS if lan else MAX_DATA_BLOCKS
+    if not 1 <= chunk_blocks <= most:
+        raise ValueError(f"chunk_blocks must be 1..{most}, got {chunk_blocks}")
     if len(iv) != IV_BYTES:
         raise ValueError(f"IV must be {IV_BYTES} bytes, got {len(iv)}")
     if len(aad) % BLOCK_BYTES or len(aad) > MAX_DATA_BYTES:
@@ -99,7 +106,7 @@ def build_tx(data: bytes, key: bytes, iv: bytes, aad: bytes = b"",
         packets.append((CMD_LOAD_IV, advance_iv(iv, index)))
         if index == 0 and aad:
             packets.append((CMD_LOAD_AAD, aad))
-        packets.append((CMD_LOAD_PLAINTEXT, zero_pad(piece)))
+        packets += [(CMD_LOAD_PLAINTEXT, part) for part in packet_pieces(zero_pad(piece))]
         packets.append((CMD_START_ENCRYPT, b""))
     return packets
 
@@ -108,7 +115,8 @@ def split_tx(packets: List[Packet]) -> Tuple[bytes, List[Message]]:
     """Returns the key and the GCM messages held in a host -> FPGA stream."""
     key = b""
     messages = []
-    iv = aad = data = tag_ref = b""
+    iv = aad = tag_ref = b""
+    data = bytearray()
     for cmd, payload in packets:
         if cmd == CMD_LOAD_KEY:
             key = payload
@@ -117,12 +125,13 @@ def split_tx(packets: List[Packet]) -> Tuple[bytes, List[Message]]:
         elif cmd == CMD_LOAD_AAD:
             aad = payload
         elif cmd == CMD_LOAD_PLAINTEXT:
-            data = payload
+            data.extend(payload)  # one packet on the FPGA links, several on soc, socsw
         elif cmd == CMD_LOAD_TAG_REF:
             tag_ref = payload
         elif cmd in (CMD_START_ENCRYPT, CMD_START_DECRYPT):
-            messages.append(Message(iv, aad, data, cmd, tag_ref))
+            messages.append(Message(iv, aad, bytes(data), cmd, tag_ref))
             aad = tag_ref = b""  # The engine clears these after each message
+            data.clear()
         else:
             raise ValueError(f"Unexpected opcode 0x{cmd:02X} in TX stream")
     if not key or not messages:
@@ -133,14 +142,17 @@ def split_tx(packets: List[Packet]) -> Tuple[bytes, List[Message]]:
 def split_rx(packets: List[Packet]) -> List[Reply]:
     """Returns one Reply for each message in an FPGA -> host stream."""
     replies = []
-    data = None
+    data: Optional[bytearray] = None
     for cmd, payload in packets:
         if cmd in CMD_ACKS.values():
             continue
-        if cmd == RESP_CIPHERTEXT and data is None:
-            data = payload
+        if cmd == RESP_CIPHERTEXT:
+            if data is None:
+                data = bytearray(payload)  # several packets only on soc, socsw
+            else:
+                data.extend(payload)
         elif cmd == RESP_AUTH_TAG:
-            replies.append(Reply(data or b"", payload))
+            replies.append(Reply(bytes(data) if data is not None else b"", payload))
             data = None
         elif cmd == RESP_VERIFY_RESULT and replies and data is None and replies[-1].verified is None:
             replies[-1] = replies[-1]._replace(verified=payload == VERIFY_PASS)
@@ -175,7 +187,7 @@ def build_decrypt_tx(key: bytes, messages: List[Message], ciphertexts: List[byte
         packets.append((CMD_LOAD_IV, message.iv))
         if message.aad:
             packets.append((CMD_LOAD_AAD, message.aad))
-        packets.append((CMD_LOAD_PLAINTEXT, ciphertext))
+        packets += [(CMD_LOAD_PLAINTEXT, part) for part in packet_pieces(ciphertext)]
         packets.append((CMD_LOAD_TAG_REF, tag))
         packets.append((CMD_START_DECRYPT, b""))
     return packets
@@ -193,11 +205,11 @@ def check_replies(expected_tags: List[bytes], replies: List[Reply]) -> None:
 
 def flip_ciphertext(responses: List[Packet], chunk: int) -> List[Packet]:
     """Flips one ciphertext bit, as a corrupted link or an attacker would."""
-    seen = -1
+    tags = 0  # chunks already answered: a chunk's data comes before its tag
     changed = list(responses)
     for index, (cmd, payload) in enumerate(changed):
-        seen += cmd == RESP_CIPHERTEXT
-        if cmd == RESP_CIPHERTEXT and seen == chunk:
+        tags += cmd == RESP_AUTH_TAG
+        if cmd == RESP_CIPHERTEXT and tags == chunk:
             changed[index] = (cmd, bytes([payload[0] ^ 1]) + payload[1:])
             return changed
     raise ValueError(f"RX stream has no chunk {chunk}")

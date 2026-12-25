@@ -10,6 +10,7 @@ it. `--advanced` adds the other links, the simulators and the extra options, as 
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -43,7 +44,7 @@ def question(label: str) -> str:
 PROMPTS = {
     "pick": "  › ",
     "link": question("Đường truyền [1]"),
-    "link_choices": "  1 UART 12M · 2 FX2LP · 3 SPI 30M · 4 FIFO sync · 5 FIFO async",
+    "link_choices": "  1 UART 12M · 2 FX2LP · 3 SPI 30M · 4 FIFO sync · 5 FIFO async · 6 SoC IP · 7 SoC RISC-V",
     "run_on": question("Chạy 1 FPGA · 2 Sim [1]"),
     "run_on_advanced": "  Chạy 1 FPGA · 2 Sim · 3 Emu{rtl} [1] › ",
     "size": question(f"Kích thước [{DEFAULTS['size']}]"),
@@ -60,6 +61,8 @@ PROMPTS = {
     "aes": question("AES 1 128 · 2 256 [2]"),
     "key": question("Key (hex)"),
     "iv": question("IV (hex)"),
+    "trng": "  · Key và IV: TRNG phần cứng của kit, mới mỗi lần chạy",
+    "trng_mono": "  · Key: TRNG của kit, đọc một lần rồi giữ cả phiên (mono); IV: TRNG, mới mỗi lần chạy",
     "aad": question("AAD [trống]"),
     "port": question("Cổng COM"),
     "again": "  Enter để tiếp tục ",
@@ -68,7 +71,7 @@ PROMPTS = {
 MODES = (("camera", "Camera"), ("image", "Ảnh"), ("raw", "Raw text"), ("showcase", "Showcase"))
 ADVANCED_MODES = (("selftest", "Self-test NIST"),)
 EXIT_LABEL = "Thoát"
-LINK_ORDER = ("uart12m", "fx2", "spi30", "ft245", "ft245a")
+LINK_ORDER = ("uart12m", "fx2", "spi30", "ft245", "ft245a", "soc", "socsw")
 SIM_ORDER = ("", "model", "emu", "rtl")
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _SIZE = re.compile(r"^\d{1,5}x\d{1,5}$", re.IGNORECASE)
@@ -88,6 +91,8 @@ class Session:
     used: Set[Tuple[str, str]] = field(default_factory=set)  # (key, first 8 bytes of IV): the counter is the rest
     mono: bool = False
     mono_secrets: Optional[List[str]] = None  # Key, IV, AAD: asked in the first round of any mode, kept
+    trng_secrets: Optional[List[str]] = None  # soc, socsw --mono: TRNG key and AAD of the first round, kept
+    rounds: int = 0
 
 
 def find_kit_port() -> Optional[str]:
@@ -240,6 +245,29 @@ def mono_arguments(ask: Ask, session: Session) -> List[str]:
     return ["--mono", *session.mono_secrets]
 
 
+def trng_mono_arguments(ask: Ask, session: Session) -> List[str]:
+    """soc, socsw --mono: one TRNG key and AAD for the whole session, so the IP keeps its expanded key.
+    The IV is never kept: main.py reads a new one from the TRNG every run."""
+    print(_style(PROMPTS["trng_mono"], "90"))
+    if session.trng_secrets is None:
+        aad = clean_hex(ask_until(ask, PROMPTS["aad"], hex_check(range(1, 241), "AAD", optional=True)))
+        from . import links, soc_link
+        stamp, started = time.strftime("%H:%M:%S"), time.perf_counter()
+        try:
+            key = soc_link.trng(links.Options().soc_host, 16)
+        except OSError as error:  # main.py then reads key and IV itself and reports the error in its log
+            print(_style(f"  [!] Không đọc được TRNG: {error}", "91"))
+            return ["--aad", aad] if aad else []
+        took = (time.perf_counter() - started) * 1000
+        session.trng_secrets = ["--trng-key", key.hex(), "--trng-key-note",
+                                f"đọc 16 B ở vòng {session.rounds} lúc {stamp} ({took:.0f} ms), giữ cho mọi vòng sau (mono)"]
+        session.trng_secrets += ["--aad", aad] if aad else []
+        print(_style(f"  · Key mới từ TRNG, {took:.0f} ms: giữ cho mọi vòng sau", "90"))
+    else:
+        print(_style("  · Giữ key TRNG và AAD từ vòng đầu", "90"))
+    return session.trng_secrets
+
+
 def _strip_quotes(text: str) -> str:
     if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
         return text[1:-1].strip()
@@ -364,6 +392,12 @@ def ask_round(ask: Ask, session: Session) -> Optional[Tuple[List[str], Optional[
     arguments = [mode, *options, *link_arguments(ask, session, sim)]
     if has_secrets:
         return arguments, None
+    if LINKS[session.link].transport == "tcp" and not sim:
+        if session.mono:
+            return arguments + trng_mono_arguments(ask, session), None
+        print(_style(PROMPTS["trng"], "90"))
+        aad = clean_hex(ask_until(ask, PROMPTS["aad"], hex_check(range(1, 241), "AAD", optional=True)))
+        return arguments + (["--aad", aad] if aad else []), None
     if session.mono:
         return arguments + mono_arguments(ask, session), None
     secrets, pair = secret_arguments(ask, session)
@@ -387,6 +421,7 @@ def run_menu(ask: Ask, execute: Callable[[List[str]], int], advanced: bool = Fal
             session.found = session.port is not None
         while True:
             print(header(session))
+            session.rounds += 1
             chosen = ask_round(ask, session)
             if chosen is None:
                 return code

@@ -1,0 +1,37 @@
+# I/O constraints for kitcheck_top, the board smoke test. Pins and I/O standards as in Microchip's
+# MPFS_DISCOVERY_KIT_BOARD_MISC.pdc and MPFS_DISCOVERY_KIT_BANK_SETTINGS.pdc (Discovery Kit reference
+# design): no -io_std on switches, DIPs and LEDs, the bank settings below pick it.
+
+set_iobank -bank_name Bank0 -vcci 1.80 -fixed true -update_iostd true
+# J45/J46 are at 2-3 (2.5 V) on this kit, see the project's kit notes; Microchip's default is 1-2 (3.3 V)
+set_iobank -bank_name Bank1 -vcci 2.50 -fixed true -update_iostd true
+
+set_io -port_name clk       -pin_name R18  -fixed true -io_std LVCMOS18 -DIRECTION INPUT
+
+set_io -port_name switch1   -pin_name T19  -fixed true -DIRECTION INPUT
+set_io -port_name switch2   -pin_name U18  -fixed true -DIRECTION INPUT
+
+set_io -port_name {dip[1]}  -pin_name U17  -fixed true -DIRECTION INPUT
+set_io -port_name {dip[2]}  -pin_name Y16  -fixed true -DIRECTION INPUT
+set_io -port_name {dip[3]}  -pin_name R17  -fixed true -DIRECTION INPUT
+set_io -port_name {dip[4]}  -pin_name AA15 -fixed true -DIRECTION INPUT
+set_io -port_name {dip[5]}  -pin_name AA20 -fixed true -DIRECTION INPUT
+set_io -port_name {dip[6]}  -pin_name Y20  -fixed true -DIRECTION INPUT
+set_io -port_name {dip[7]}  -pin_name V21  -fixed true -DIRECTION INPUT
+set_io -port_name {dip[8]}  -pin_name AA19 -fixed true -DIRECTION INPUT
+
+set_io -port_name {led[1]}  -pin_name T18  -fixed true -DIRECTION OUTPUT
+set_io -port_name {led[2]}  -pin_name V17  -fixed true -DIRECTION OUTPUT
+set_io -port_name {led[3]}  -pin_name U20  -fixed true -DIRECTION OUTPUT
+set_io -port_name {led[4]}  -pin_name U21  -fixed true -DIRECTION OUTPUT
+set_io -port_name {led[5]}  -pin_name AA18 -fixed true -DIRECTION OUTPUT
+set_io -port_name {led[6]}  -pin_name V16  -fixed true -DIRECTION OUTPUT
+set_io -port_name {led[7]}  -pin_name U15  -fixed true -DIRECTION OUTPUT
+
+# Ethernet PHY management (MPFS_DISCOVERY_MAC.pdc): LVCMOS25, Bank 1 is at 2.5 V.
+# UART D: FT4232HL channel D, as aes_uart_12m.pdc.
+set_io -port_name mdio              -pin_name D16 -fixed true -io_std LVCMOS25 -DIRECTION INOUT
+set_io -port_name mdc               -pin_name D15 -fixed true -io_std LVCMOS25 -DIRECTION OUTPUT
+set_io -port_name vsc_resetn        -pin_name A14 -fixed true -io_std LVCMOS25 -DIRECTION OUTPUT
+set_io -port_name vsc_txdis_sresetn -pin_name E20 -fixed true -io_std LVCMOS25 -DIRECTION OUTPUT
+set_io -port_name uart_tx           -pin_name Y21 -fixed true -io_std LVCMOS18 -DIRECTION OUTPUT

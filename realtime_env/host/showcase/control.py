@@ -17,15 +17,11 @@ from typing import Callable, Dict, List, Optional, Tuple
 DEFAULT_PORT = 47800
 TIMEOUT_S = 30.0  # A firmware install on the kit takes a few seconds; the reply waits for it
 
-SCENES: Dict[str, str] = {"camera": "1", "meter": "2", "firmware": "3", "storage": "4", "call": "5"}
+SCENES: Dict[str, str] = {"camera": "1", "stresstest": "2"}
 # Per scene: action name -> the key the scene already handles
 ACTIONS: Dict[str, Dict[str, str]] = {
     "camera": {"e2ee": "e", "flip": "f", "replay": "r", "inject": "i"},
-    "meter": {"cut": "c", "restore": "d", "flip": "f", "replay": "r", "inject": "i"},
-    "firmware": {"install": "u", "flip": "f", "downgrade": "r", "inject": "i"},
-    "storage": {"record": "g", "play": "p", "steal": "s", "newcard": "n", "flip": "f", "delete": "d",
-                "swap": "r", "inject": "i"},
-    "call": {"flip": "f", "replay": "r", "inject": "i", "speaker": "a"},
+    "stresstest": {"run": " ", "stop": "x"},
 }
 SCREENS = {"summary": "0", "appendix": "t"}
 

@@ -16,7 +16,19 @@ from PIL import Image, ImageDraw, ImageFont
 
 _WINDOW = "AES-GCM realtime"
 _PANEL_HEIGHT = 360
+_MAX_PANEL_WIDTH = 624  # 3 * 624 + 4 * 8 = 1904 px: native 1:1 full-width on 1920x1080 without Win32 upscaling
 _GAP = 8
+
+
+def panel_size(frame_size: Tuple[int, int]) -> Tuple[int, int]:
+    """Size of one preview panel: preserves aspect ratio natively (4:3 -> 480x360, 16:9 -> 624x351)."""
+    width, height = frame_size
+    pw = width * _PANEL_HEIGHT // height
+    ph = _PANEL_HEIGHT
+    if pw > _MAX_PANEL_WIDTH:
+        pw = _MAX_PANEL_WIDTH
+        ph = max(round(pw * height / width), 1)
+    return pw, ph
 _HEADER_HEIGHT = 36
 _CAPTION_HEIGHT = 24
 _METRIC_HEIGHT = 36  # One status bar under the panels (36+24+360+8+36+8 = 472)
@@ -27,18 +39,18 @@ _RECENT_S = 3.0         # The slowest frame in use takes about 2.2 s, so the num
 _QUIT_KEYS = (ord("q"), 27)
 _CIPHER_TAIL = 24 * 1024  # Ciphertext bytes the middle panel shows: an H.264 frame alone fills only a few cells
 
-# Minimalism & Swiss Dark design tokens (BGR)
-_BACKGROUND = (18, 13, 11)    # #0B0D12
-_CARD = (33, 24, 20)          # #141821
-_SURFACE = (46, 33, 27)       # #1B212E
-_DIVIDER = (64, 47, 38)       # #262F40
-_TEXT = (252, 250, 248)       # #F8FAFC
-_MUTED = (184, 163, 148)      # #94A3B8
-_ACCENT = (246, 130, 59)      # #3B82F6
-_GOOD = (94, 197, 34)         # #22C55E
-_BAD = (68, 68, 239)          # #EF4444
-_WARN = (11, 158, 245)        # #F59E0B
-_FAIL_PANEL = (21, 18, 42)    # #2A1215
+# High-contrast Projector Dark design tokens (BGR) — shared across all OpenCV/Pillow views
+_BACKGROUND = (13, 9, 7)      # #07090D
+_CARD = (32, 21, 16)          # #101520
+_SURFACE = (51, 34, 26)       # #1A2233
+_DIVIDER = (85, 65, 51)       # #334155
+_TEXT = (255, 255, 255)       # #FFFFFF
+_MUTED = (225, 213, 203)      # #CBD5E1
+_ACCENT = (250, 165, 96)      # #60A5FA
+_GOOD = (128, 222, 74)        # #4ADE80
+_BAD = (82, 82, 255)          # #FF5252
+_WARN = (36, 191, 251)        # #FBBF24
+_FAIL_PANEL = (21, 17, 43)    # #2B1115
 
 _FONTS = ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf")
 _BOLD_FONTS = ("seguisb.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf")
@@ -225,10 +237,10 @@ class View:
         self._labels = labels  # Replaces the start of the three captions
         self._badge = badge
         self._source_name = source_name
-        self._panel = (frame_size[0] * _PANEL_HEIGHT // frame_size[1], _PANEL_HEIGHT)
+        self._panel = panel_size(frame_size)
         self._width = 3 * self._panel[0] + 4 * _GAP
         self._panels_top = _HEADER_HEIGHT + _CAPTION_HEIGHT
-        self._metrics_top = self._panels_top + _PANEL_HEIGHT + _GAP
+        self._metrics_top = self._panels_top + self._panel[1] + _GAP
         height = self._metrics_top + _METRIC_HEIGHT + _GAP
         self.canvas = np.full((height, self._width, 3), _BACKGROUND, dtype=np.uint8)
         self._fonts = {size: load_font(size) for size in (13, 14, 15, 19, 32, 34)}

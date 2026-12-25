@@ -13,7 +13,7 @@ from . import codec, console, framing, gcm_model, image_io, links, menu, packet_
 from .packet_file import Packet
 from .protocol import (
     BURST_MESSAGES, CMD_LOAD_AAD, CMD_LOAD_IV, CMD_LOAD_KEY, CMD_LOAD_PLAINTEXT, CMD_LOAD_TAG_REF,
-    CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BLOCKS, MAX_DATA_BYTES,
+    CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BLOCKS, MAX_DATA_BYTES, MAX_LAN_BLOCKS,
 )
 
 APP_ROOT = Path(__file__).resolve().parents[1]
@@ -66,9 +66,47 @@ def parse_hex(text: str, name: str, sizes: Optional[Iterable[int]] = None) -> by
     return data
 
 
+LAN_CHUNK_BLOCKS = MAX_LAN_BLOCKS  # soc, socsw: 64 KiB per GCM message over 0xB0 bulk binary framing
+
+
+def lan_link(args: argparse.Namespace) -> bool:
+    return links.LINKS[args.link].transport == "tcp"
+
+
+def on_kit(args: argparse.Namespace) -> bool:
+    """soc, socsw on the kit: its hardware TRNG makes every key and IV, nobody types them."""
+    return links.LINKS[args.link].transport == "tcp" and not getattr(args, "sim", None)
+
+
 def read_secrets(args: argparse.Namespace, report: console.Report, warn: bool = True) -> Secrets:
-    key = parse_hex(args.key, "Key", KEY_SIZES)
-    iv = parse_hex(args.iv, "IV", (framing.IV_BYTES,))
+    if on_kit(args) and not (args.key and args.iv):
+        if args.key or args.iv:
+            raise ValueError(f"{args.link}: phải truyền đủ cả --key và --iv để ghi đè TRNG, hoặc bỏ cả hai để lấy từ TRNG của kit")
+        from . import soc_link
+        kept = getattr(args, "trng_key", None)  # menu --mono: the key it read from the TRNG in its first round
+        size = framing.IV_BYTES if kept else 16 + framing.IV_BYTES  # AES-128, as the IP
+        stamp, started = time.strftime("%Y-%m-%d %H:%M:%S"), time.perf_counter()
+        fresh = soc_link.trng(args.soc_host, size)
+        took = run_log.elapsed_ms(started)
+        key, iv = (parse_hex(kept, "Key", (16,)), fresh) if kept else (fresh[:16], fresh[16:])
+        key_from = f"TRNG, {args.trng_key_note}" if kept else "TRNG, đọc trong lần chạy này"
+        report.line(f"[+] {'Key giữ (mono), IV mới' if kept else 'Key và IV mới'} từ TRNG của kit: "
+                    f"{size} B trong {took:.0f} ms", "pass")
+        run_log.info("trng", f"Đọc {size} B từ TRNG ({args.soc_host}:{soc_link.TRNG_PORT}) lúc {stamp}, {took:.0f} ms")
+        run_log.info("trng", f"KEY {key.hex()}: {key_from}")
+        run_log.info("trng", f"IV {iv.hex()}: TRNG, đọc trong lần chạy này")
+        warn = False
+    else:
+        if getattr(args, "trng_key", None) and not on_kit(args):
+            raise ValueError(f"{args.link}: --trng-key chỉ dùng cho soc, socsw")
+        if not args.key or not args.iv:
+            raise ValueError(f"{args.link} needs --key and --iv")
+        key = parse_hex(args.key, "Key", KEY_SIZES)
+        iv = parse_hex(args.iv, "IV", (framing.IV_BYTES,))
+        if on_kit(args):
+            report.line("[+] Dùng Key và IV do người dùng cung cấp (ghi đè TRNG)", "dim")
+            run_log.info("trng", f"Ghi đè TRNG: KEY {key.hex()}, IV {iv.hex()} (người dùng cung cấp)")
+            warn = False
     aad = parse_hex(args.aad, "AAD")
     if len(aad) > MAX_DATA_BYTES:
         raise ValueError(f"AAD must be at most {MAX_DATA_BYTES} bytes, got {len(aad)}")
@@ -91,7 +129,7 @@ def short_path(path: Path) -> str:
 
 
 def link_options(args: argparse.Namespace) -> links.Options:
-    return links.Options(args.window, args.port, args.timeout, args.ftdi_url, args.fx2_id)
+    return links.Options(args.window, args.port, args.timeout, args.ftdi_url, args.fx2_id, args.soc_host)
 
 
 def answer_stream(packets: List[Packet], name: str, channel, report: console.Report,
@@ -181,7 +219,7 @@ def run_image(image: Path, args: argparse.Namespace, secrets: Secrets, channel, 
     picture.save(folder / "preview.png")
     mono = getattr(args, "mono", False)
 
-    packets = framing.build_tx(pixels, secrets.key, secrets.iv, secrets.aad, args.chunk_blocks)
+    packets = framing.build_tx(pixels, secrets.key, secrets.iv, secrets.aad, args.chunk_blocks, lan_link(args))
     key, messages = framing.split_tx(packets)
     layout = framing.Layout(len(pixels), len(messages), args.chunk_blocks, width, height, channels)
     layout.save(folder / "session.json")
@@ -310,6 +348,8 @@ def raw_message(args: argparse.Namespace, secrets: Secrets, channel, report: con
     decrypt = args.op == "decrypt"
     if decrypt and args.tag is None:
         raise ValueError("Decrypt needs --tag, the expected tag")
+    if decrypt and on_kit(args) and not (args.key and args.iv):
+        raise ValueError(f"{args.link}: mỗi lần chạy có key mới từ TRNG, truyền đủ --key và --iv hoặc dùng --file để mã hoá rồi giải mã cùng key")
     tag = parse_hex(args.tag, "Tag", (TAG_BYTES,)) if decrypt else b""
 
     report.section("RAW", args.op)
@@ -357,7 +397,7 @@ def raw_file(args: argparse.Namespace, secrets: Secrets, channel, report: consol
     result = folder / f"decrypted{path.suffix}"
     result.unlink(missing_ok=True)  # A failed run must not leave an older file behind
 
-    packets = framing.build_tx(data, secrets.key, secrets.iv, secrets.aad, args.chunk_blocks)
+    packets = framing.build_tx(data, secrets.key, secrets.iv, secrets.aad, args.chunk_blocks, lan_link(args))
     key, messages = framing.split_tx(packets)
     layout = framing.Layout(len(data), len(messages), args.chunk_blocks)
     layout.save(folder / "session.json")
@@ -424,10 +464,9 @@ def camera_mode(args: argparse.Namespace) -> int:
         channel.close()
 
 
-SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Công tơ điện", "P2"), ("3", "Cập nhật firmware", "P1"),
-                   ("4", "Lưu trữ an toàn", "P0"), ("5", "Cuộc gọi", "P0"))
-SHOWCASE_SCENE_MAP = {"1": 0, "camera": 0, "2": 1, "meter": 1, "3": 2, "firmware": 2, "4": 3, "storage": 3,
-                      "5": 4, "call": 4}
+SHOWCASE_SCENES = (("1", "Camera gia đình", "P0"), ("2", "Stresstest", "P0"))
+SHOWCASE_SCENE_MAP = {"1": 0, "camera": 0, "2": 1, "stresstest": 1, "race": 1}
+DEFAULT_RACE_FILE = APP_ROOT / "input" / "Vincent van Gogh - De slaapkamer - Google Art Project.jpg"
 
 
 def _showcase_subtitle(args: argparse.Namespace, channel) -> str:
@@ -442,22 +481,24 @@ def _showcase_subtitle(args: argparse.Namespace, channel) -> str:
 
 
 def build_showcase(args: argparse.Namespace, channel, control=None, wire=None):
-    """The five scenes in the order of keys 1-5. Opens no device: a scene opens its own in start().
+    """The two showcase scenes in the order of keys 1-2 (Camera, Stresstest). Opens no device: a scene opens its own in start().
 
     `wire`: the relay machine that traffic crossing the untrusted middle goes through (None: stays in this PC)."""
-    from . import camera
-    from .showcase import metrics, scene_call, scene_camera, scene_firmware, scene_meter, scene_storage, screens, shell  # OpenCV
+    from .showcase import metrics, scene_camera, scene_race, screens, shell  # OpenCV
 
-    counters = metrics.Counters()  # One set for all scenes, which later tasks give to the scenes that count
-    scenes = [shell.Placeholder(*scene) for scene in SHOWCASE_SCENES]
-    scenes[0] = scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters, wire=wire,
-                                         link=args.link)
-    scenes[1] = scene_meter.MeterScene(channel, counters, wire=wire)
-    scenes[2] = scene_firmware.FirmwareScene(channel, counters, wire=wire)
-    scenes[3] = scene_storage.StorageScene(channel, counters, lambda: camera.open_source(
-        args.source, args.camera_index, realtime=True, loop=True))
-    audio = scene_call.load_wav(Path(args.audio)) if getattr(args, "audio", None) else None
-    scenes[4] = scene_call.CallScene(channel, counters, audio, wire=wire)
+    counters = metrics.Counters()
+    explicit_race = getattr(args, "race_file", None)
+    if explicit_race:
+        race_file = Path(explicit_race)
+    elif args.sim is None and DEFAULT_RACE_FILE.is_file():
+        race_file = DEFAULT_RACE_FILE
+    else:
+        race_file = None
+    scenes = [
+        scene_camera.CameraScene(args.source, args.camera_index, args.size, channel, counters, wire=wire,
+                                 link=args.link),
+        scene_race.RaceScene(args.soc_host, getattr(args, "race_port", 5005), sim=args.sim, race_file=race_file),
+    ]
     size = (shell.WIDTH, shell.SCENE_HEIGHT)
     source = "kit" if args.sim is None else "giả lập"
     chosen = getattr(args, "scene_opt", None) or getattr(args, "scene", None)
@@ -587,18 +628,23 @@ def add_link_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ftdi-url", default="ftdi://ftdi:232h/1", help="pyftdi URL for spi30, ft245, ft245a (default: ftdi://ftdi:232h/1)")
     parser.add_argument("--fx2-id", default="04b4:8613",
                         help="VID:PID of the FX2LP for fx2 (default: 04b4:8613, the chip without firmware)")
+    parser.add_argument("--soc-host", default="169.254.36.90", help="Kit address for soc, socsw (default: 169.254.36.90)")
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
     add_link_options(parser)
-    parser.add_argument("--key", required=True, help="Key in hex, 16 or 32 bytes: picks AES-128 or AES-256")
-    parser.add_argument("--iv", required=True, help="IV in hex, 12 bytes. Use a new one for every run")
+    parser.add_argument("--key", help="Key in hex, 16 or 32 bytes: picks AES-128 or AES-256. Not for soc, socsw: the kit's TRNG makes it")
+    parser.add_argument("--iv", help="IV in hex, 12 bytes. Use a new one for every run. Not for soc, socsw: the kit's TRNG makes it")
     parser.add_argument("--aad", default="", help="AAD in hex, up to 240 bytes (default: none)")
+    # Menu only (--mono on soc, socsw): a key it read from the kit's TRNG earlier, and where it came from
+    parser.add_argument("--trng-key", help=argparse.SUPPRESS)
+    parser.add_argument("--trng-key-note", default="", help=argparse.SUPPRESS)
 
 
 def add_output_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--chunk-blocks", type=int, default=MAX_DATA_BLOCKS, metavar=f"1..{MAX_DATA_BLOCKS}",
-                        help=f"16-byte blocks per GCM message (default: {MAX_DATA_BLOCKS})")
+    parser.add_argument("--chunk-blocks", type=int, metavar=f"1..{MAX_DATA_BLOCKS}",
+                        help=f"16-byte blocks per GCM message (default: {MAX_DATA_BLOCKS}; soc, socsw: up to "
+                             f"{MAX_LAN_BLOCKS}, default {LAN_CHUNK_BLOCKS})")
     parser.add_argument("--tamper-chunk", type=int, metavar="N", help="Flip a ciphertext bit in chunk N before decrypting")
     parser.add_argument("--show-chunks", type=int, default=3, help="First and last chunks to print (default: 3)")
     parser.add_argument("--output-dir", type=Path, default=APP_ROOT / "output", help="Output folder (default: output/)")
@@ -652,16 +698,18 @@ def build_parser() -> argparse.ArgumentParser:
     camera_cmd.add_argument("--fps", type=float, default=0.0, metavar="N",
                             help="Live source: send at most N frames per second (default: all the camera gives)")
 
-    showcase_cmd = commands.add_parser("showcase", help="Demo window: camera, meter, firmware, storage and call scenes")
+    showcase_cmd = commands.add_parser("showcase", help="Demo window: Camera gia đình (1) and Stresstest (2)")
     showcase_cmd.add_argument("scene", nargs="?", choices=list(SHOWCASE_SCENE_MAP), default=None,
-                              help="Optional starting scene: camera|meter|firmware|storage|call or 1..5")
+                              help="Optional starting scene: camera|stresstest|race or 1..2")
     showcase_cmd.add_argument("--scene", dest="scene_opt", choices=list(SHOWCASE_SCENE_MAP), default=None,
                               help="Starting scene (same as positional scene)")
     add_link_options(showcase_cmd)
     showcase_cmd.add_argument("--source", help="Video file instead of the camera")
     showcase_cmd.add_argument("--camera-index", type=int, default=0, help="Camera number (default: 0)")
     showcase_cmd.add_argument("--size", type=parse_size, default=(640, 480), help="Frame size WIDTHxHEIGHT (default: 640x480)")
-    showcase_cmd.add_argument("--audio", help="16-bit PCM WAV for the call scene (default: a synthetic voice)")
+    showcase_cmd.add_argument("--race-file", help="Optional real file/image for Stresstest scene (auto-sized)")
+    showcase_cmd.add_argument("--race-port", type=int, default=5005, help="TCP port of kit race_server (default: 5005)")
+    showcase_cmd.add_argument("--audio", help="16-bit PCM WAV (kept for compatibility)")
     showcase_cmd.add_argument("--control-port", type=int, default=47800,
                               help="127.0.0.1 port for remote attacks over SSH (default: 47800, 0: off)")
     showcase_cmd.add_argument("--relay", metavar="HOST[:PORT]",
@@ -723,6 +771,8 @@ def start_log(args: argparse.Namespace, argv: List[str]) -> None:
         speed = f"SCLK {preset.sclk_mhz} MHz"
     elif preset.transport in ("ft245", "ft245a"):
         speed = f"USB 2.0, {args.ftdi_url}"
+    elif preset.transport == "tcp":
+        speed = f"Ethernet, {args.soc_host}:{preset.tcp_port}"
     else:
         speed = f"USB 2.0, {args.fx2_id}"
     run_log.info("start", "main.py " + " ".join(argv))
@@ -769,6 +819,8 @@ def run_command(argv: List[str], advanced: bool, mono: bool = False) -> int:
         print(f"[!] {MONO} chỉ dùng cho raw, image và camera")
         return 2
     args.mono = mono
+    if hasattr(args, "chunk_blocks") and args.chunk_blocks is None:
+        args.chunk_blocks = LAN_CHUNK_BLOCKS if lan_link(args) else MAX_DATA_BLOCKS
     logged = args.command in LOGGED_COMMANDS
     code = 1
     try:

@@ -33,7 +33,7 @@ Tích của hai đa thức $C(x) = A(x) \cdot B(x)$ được khai triển như s
 $$C(x) = (A_H \cdot B_H) \cdot x^N \oplus \left[ (A_H \cdot B_L) \oplus (A_L \cdot B_H) \right] \cdot x^{N/2} \oplus (A_L \cdot B_L)$$
 
 Thông thường, ta cần **4 bộ nhân** có kích thước $N/2$ để tính các tích thành phần:
-1. $P_{HH} = A_H \cdot B_H$
+1. $P_{HH} = A_H \cdot B_H$ 
 2. $P_{HL} = A_H \cdot B_L$
 3. $P_{LH} = A_L \cdot B_H$
 4. $P_{LL} = A_L \cdot B_L$

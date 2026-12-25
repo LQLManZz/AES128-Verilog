@@ -18,15 +18,15 @@ from PIL import Image, ImageDraw
 
 from .. import camera, framing, gcm_model, links, run_log
 from ..camera_view import (_BACKGROUND, _BAD, _CAPTION_HEIGHT, _CARD, _DIVIDER, _GAP, _GOOD, _HEADER_HEIGHT,
-                           _METRIC_HEIGHT, _PANEL_HEIGHT, _TEXT, FrameResult, View, draw_caption, draw_header,
-                           draw_pill, load_font)
+                           _METRIC_HEIGHT, _TEXT, FrameResult, View, draw_caption, draw_header,
+                           draw_pill, load_font, panel_size)
 from . import attacker, frame, metrics, nonce, relay
 
 STRIP_HEIGHT = 32
 _TEXT_PERIOD_S = 0.25  # As the camera window: text is the slow part to draw
 _RECENT_S = 3.0
 _FIRST_IV = frame.CAMERA + (1).to_bytes(4, "big")
-_LABELS = ("Camera", "Đám mây (Ciphertext)", "App (IP giải mã)")
+_LABELS = ("Camera", "Đám mây", "Sau giải mã")
 FLIP, REPLAY, INJECT = "Lật 1 bit", "Phát lại khung cũ", "Khung giả"
 _ATTACKS = {"f": ("flip", "Đã gửi: lật 1 bit"), "r": ("replay", "Đã gửi: phát lại khung cũ"),
             "i": ("inject", "Đã gửi: khung giả")}
@@ -64,7 +64,7 @@ class CameraScene:
     key = "1"
     title = "Camera gia đình"
     short_title = "Camera"
-    hints = "E bật/tắt E2EE · F lật bit · R phát lại · I khung giả · Q thoát"
+    hints = "E: E2EE · F: Lật bit · R: Phát lại · I: Giả · 1-2: Cảnh · Q: Thoát"
 
     def __init__(self, source: Optional[str], camera_index: int, size: Tuple[int, int], channel,
                  counters: metrics.Counters, codec: str = "h264", replay_after_s: float = 5.0,
@@ -83,7 +83,7 @@ class CameraScene:
         self._window = nonce.ReplayWindow()  # Kept across E2EE off and on, as the counter is
         self._fonts = {size: load_font(size) for size in (14, 15, 19)}
         self._mono_font = load_font(13, mono=True)
-        self._panel = (size[0] * _PANEL_HEIGHT // size[1], _PANEL_HEIGHT)
+        self._panel = panel_size(size)
         self.encrypted = False
         self.stats = camera.Stats()
         self._source = None
@@ -130,16 +130,18 @@ class CameraScene:
         return sent
 
     def _start_stream(self) -> None:
+        low_latency = self._link in links.LINKS and links.LINKS[self._link].transport == "tcp"
         args = types.SimpleNamespace(size=self._size, quality=70, codec=self._codec, frames=0,
-                                     buffer_frames=camera.BUFFER_FRAMES, fpga_decrypt=True, tamper_every=0)
+                                     buffer_frames=0 if low_latency else camera.BUFFER_FRAMES,
+                                     fpga_decrypt=True, tamper_every=0, link=self._link)
         iv = self._last.next_iv if self._last is not None else _FIRST_IV
         secrets = types.SimpleNamespace(key=self._key, iv=iv, aad=self._aad)
         fps = getattr(self._source, "fps", 0)
         stats = camera.Stats()
         badge = "FPGA" if self._origin == "[kit]" else "SIM"
         right = f"{self._link} · AES-128-GCM" if self._link else "AES-128-GCM"
-        view = View(right, badge, self._size, "", 1 / fps if fps else 0.0,
-                    labels=_LABELS)
+        period_s = 0.0 if low_latency else (1 / fps if fps else 0.0)
+        view = View(right, badge, self._size, "", period_s, labels=_LABELS)
         stream = camera.FrameStream(args, secrets, self._channel, self._source, stats, self._publish,
                                     self._tap, self._accept)
         self.stats, self._view = stats, view
@@ -274,18 +276,26 @@ class CameraScene:
         return np.asarray(layer)
 
     def _numbers(self) -> str:
-        speed_mbps = self.stats.last_link_mbps
-        if speed_mbps is None:
-            speed_mbps = self.stats.recent(_RECENT_S).mbps
+        is_kit = self._origin == "[kit]"
+        if is_kit and self._link == "soc":
+            head = "SoC LAN · Key: TRNG"
+        elif is_kit:
+            head = "UART 12M" if self._link == "uart12m" else (self._link.upper() or "FPGA")
+        else:
+            head = f"SIM ({self._link})" if self._link else "SIM"
         blocked = self._counters.blocked_snapshot()
         flip, replay, inject = blocked.get("flip", 0), blocked.get("replay", 0), blocked.get("inject", 0)
         if flip or replay or inject or self._net.remote:
-            block_text = f"Chặn: lật {flip}, phát lại {replay}, giả {inject}" + (
-                f", máy giữa {self._net_blocked}" if self._net.remote else "")
+            parts = [f"lật {flip}", f"phát lại {replay}", f"giả {inject}"]
+            if self._net.remote:
+                parts.append(f"máy giữa {self._net_blocked}")
+            block_text = "Chặn: " + " · ".join(parts)
         else:
             block_text = "Chặn: 0"
-        return (f"Link {metrics.vn(speed_mbps, 2)} MB/s · {block_text} · "
-                f"Khớp chuẩn: {self._counters.matched}/{self._counters.checked}")
+        checked = self._counters.checked
+        matched = self._counters.matched
+        pct = 100 if (checked > 0 and matched >= checked) else (min(99, (matched * 100) // checked) if checked else 0)
+        return f"{head} · {block_text} · Tag GCM: {matched}/{checked} ({pct}%)"
 
     def _metrics_strip(self, width: int) -> np.ndarray:
         now = time.perf_counter()
@@ -298,9 +308,14 @@ class CameraScene:
             draw = ImageDraw.Draw(layer)
             draw.line((0, 0, width - 1, 0), fill=_DIVIDER)
             draw.text((_GAP + 4, STRIP_HEIGHT // 2), text, font=self._mono_font, fill=_TEXT, anchor="lm")
-            source_tag = "FPGA" if self._origin == "[kit]" else "SIM"
+            if self._origin == "[kit]":
+                source_tag = "SoC FPGA" if self._link == "soc" else "FPGA"
+                tag_color = _GOOD
+            else:
+                source_tag = "SIM"
+                tag_color = _TEXT
             draw.text((width - _GAP - 4, STRIP_HEIGHT // 2), source_tag, font=self._mono_font,
-                      fill=_GOOD if source_tag == "FPGA" else _TEXT, anchor="rm")
+                      fill=tag_color, anchor="rm")
             self._strip, self._strip_text = np.asarray(layer), text
         return self._strip
 
@@ -311,7 +326,7 @@ class CameraScene:
         """The text of the E2EE-off screen, drawn once; the same size as the E2EE-on one."""
         panels_top = _HEADER_HEIGHT + _CAPTION_HEIGHT
         width = 3 * self._panel[0] + 4 * _GAP
-        height = panels_top + _PANEL_HEIGHT + _GAP + _METRIC_HEIGHT + _GAP + STRIP_HEIGHT
+        height = panels_top + self._panel[1] + _GAP + _METRIC_HEIGHT + _GAP + STRIP_HEIGHT
         layer = Image.fromarray(np.full((height, width, 3), _BACKGROUND, dtype=np.uint8))
         draw = ImageDraw.Draw(layer)
         right = f"{self._link} · Bấm E để bật" if self._link else "Bấm E để bật"
@@ -324,7 +339,7 @@ class CameraScene:
             left = self._left(index)
             draw.rectangle((left - 1, panels_top - 1, left + self._panel[0], panels_top + self._panel[1]),
                            outline=_DIVIDER)
-        bottom = panels_top + _PANEL_HEIGHT + _GAP
+        bottom = panels_top + self._panel[1] + _GAP
         bar_y1 = height - _GAP - 1
         draw.rounded_rectangle((_GAP, bottom, width - _GAP - 1, bar_y1), radius=4, fill=_CARD, outline=_DIVIDER)
         mid_y = (bottom + bar_y1) // 2

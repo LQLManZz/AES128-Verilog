@@ -237,3 +237,50 @@ def test_demo_testcase_files_resolve_from_app_root_and_run_on_sim(monkeypatch, t
     assert "VERIFY     PASS" in out
     assert "VERIFY     FAIL" in out
     assert "(IP không xuất dữ liệu)" in out
+
+
+def test_soc_takes_key_and_iv_from_the_kit_trng(capsys):
+    ran = []
+    menu.run_menu(answers("3", "1", "notes.txt", "", ""), lambda arguments: ran.append(arguments) or 0, True,
+                  lambda: None, link="soc")
+    assert ran == [["raw", "--file", "notes.txt", "--link", "soc"]]
+    assert "TRNG" in capsys.readouterr().out
+
+
+def test_soc_mono_keeps_the_trng_key_and_leaves_the_iv_to_each_run(monkeypatch):
+    from host import soc_link
+    reads = []
+    monkeypatch.setattr(soc_link, "trng", lambda host, count: reads.append(count) or bytes(range(count)))
+    ran = []
+    menu.run_menu(answers("3", "1", "notes.txt", "", "", "3", "1", "notes.txt", ""),
+                  lambda arguments: ran.append(arguments) or 0, True, lambda: None, mono=True, link="soc")
+    assert reads == [16]  # one key for the session; main.py reads every IV
+    assert len(ran) == 2 and ran[0] == ran[1]
+    assert ran[0][ran[0].index("--trng-key") + 1] == bytes(range(16)).hex()
+    assert "--iv" not in ran[0] and "--mono" not in ran[0]
+
+
+def test_soc_menu_raw_testcase_uses_file_key_iv_aad_instead_of_trng(tmp_path, monkeypatch):
+    from host import soc_link
+    called = []
+    monkeypatch.setattr(soc_link, "trng", lambda host, count: called.append(count) or bytes(count))
+    case = tmp_path / "case.txt"
+    case.write_text(
+        "op = decrypt\n"
+        "data = 42831ec2217774244b7221b784d0d49c\n"
+        "tag = 803a17709e281bcbd7e920f13cf41505\n"
+        "key = feffe9928665731c6d6a8f9467308308\n"
+        "iv = cafebabefacedbaddecaf888\n"
+        "aad = feedfacedeadbeeffeedfacedeadbeef\n",
+        encoding="utf-8",
+    )
+    ran = []
+    menu.run_menu(answers("3", "1", str(case), ""), lambda arguments: ran.append(arguments) or 0, True,
+                  lambda: None, mono=True, link="soc")
+    assert called == []
+    assert ran == [[
+        "raw", "--data", "42831ec2217774244b7221b784d0d49c", "--op", "decrypt",
+        "--tag", "803a17709e281bcbd7e920f13cf41505",
+        "--key", "feffe9928665731c6d6a8f9467308308", "--iv", "cafebabefacedbaddecaf888",
+        "--aad", "feedfacedeadbeeffeedfacedeadbeef", "--link", "soc",
+    ]]

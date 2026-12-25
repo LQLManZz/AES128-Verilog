@@ -109,7 +109,7 @@ def test_key_and_iv_are_required(photo, tmp_path, missing):
     arguments = ["image", str(photo), *SIM, "--key", KEY, "--iv", IV]
     arguments = [item for index, item in enumerate(arguments)
                  if item != missing and (index == 0 or arguments[index - 1] != missing)]
-    assert main(["--advanced", *arguments]) == 2  # argparse refused it
+    assert main(["--advanced", *arguments]) == 1  # only soc, socsw run without them
 
 
 @pytest.mark.parametrize("flag,value", [("--key", "00ff"), ("--iv", "00ff"), ("--aad", "00" * 241), ("--key", "zz")])
@@ -207,6 +207,7 @@ def test_tampered_raw_file_is_not_written(tmp_path):
 def test_every_link_has_a_preset():
     assert {name: (preset.baud, preset.sclk_mhz) for name, preset in links.LINKS.items()} == {
         "uart12m": (12_000_000, 0.0), "fx2": (0, 0.0), "spi30": (0, 30.0), "ft245": (0, 0.0), "ft245a": (0, 0.0),
+        "soc": (0, 0.0), "socsw": (0, 0.0),
     }
 
 
@@ -333,9 +334,9 @@ def test_the_showcase_resets_the_link_after_a_scene_error_and_logs_the_summary(m
     assert "INFO    summary  Tag khớp thư viện chuẩn: 0/0 message" in text and "summary  IV lặp: 0" in text
 
 
-def test_showcase_opens_five_scenes_on_the_model(monkeypatch):
+def test_showcase_opens_two_scenes_on_the_model(monkeypatch):
     from host.showcase import shell
     ran = []
     monkeypatch.setattr(shell.Shell, "run", lambda self: ran.append(self))
     assert main(["showcase", "--sim", "model"]) == 0
-    assert [scene.key for scene in ran[0].scenes] == ["1", "2", "3", "4", "5"]
+    assert [scene.key for scene in ran[0].scenes] == ["1", "2"]

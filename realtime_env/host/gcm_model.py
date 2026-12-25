@@ -13,6 +13,7 @@ from .protocol import (
     RESP_VERIFY_RESULT, VERIFY_FAIL, VERIFY_PASS,
 )
 
+from .framing import packet_pieces
 from .packet_file import Packet
 
 
@@ -43,10 +44,12 @@ class Engine:
     """Keeps the loaded key and message between packets, as the IP does between bursts."""
 
     def __init__(self):
-        self.key = self.iv = self.aad = self.data = self.tag_ref = b""
+        self.key = self.iv = self.aad = self.tag_ref = b""
+        self.data = bytearray()
 
     def _clear_message(self) -> None:
-        self.aad = self.data = self.tag_ref = b""
+        self.aad = self.tag_ref = b""
+        self.data.clear()
 
     def answer(self, cmd: int, payload: bytes) -> List[Packet]:
         """Returns the responses to one packet."""
@@ -60,17 +63,17 @@ class Engine:
         elif cmd == CMD_LOAD_AAD:
             self.aad = payload
         elif cmd == CMD_LOAD_PLAINTEXT:
-            self.data = payload
+            self.data.extend(payload)  # one packet on the FPGA links, several on soc, socsw
         elif cmd == CMD_LOAD_TAG_REF:
             self.tag_ref = payload
         elif cmd in (CMD_START_ENCRYPT, CMD_START_DECRYPT):
             decrypt = cmd == CMD_START_DECRYPT
             if not self.data or (decrypt and not self.tag_ref):
                 return responses + [(RESP_ERR_LEN, bytes([cmd]))]
-            output, tag = run_message(self.key, self.iv, self.aad, self.data, decrypt)
+            output, tag = run_message(self.key, self.iv, self.aad, bytes(self.data), decrypt)
             passed = decrypt and hmac.compare_digest(tag, self.tag_ref)
             if passed or not decrypt:
-                responses.append((RESP_CIPHERTEXT, output))
+                responses += [(RESP_CIPHERTEXT, part) for part in packet_pieces(output)]
             responses.append((RESP_AUTH_TAG, tag))
             if decrypt:
                 responses.append((RESP_VERIFY_RESULT, VERIFY_PASS if passed else VERIFY_FAIL))

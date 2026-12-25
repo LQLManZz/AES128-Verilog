@@ -31,7 +31,7 @@ def crf_of(quality: int) -> int:
 
 
 def compress(frame: np.ndarray, size: Tuple[int, int], quality: int) -> bytes:
-    resized = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+    resized = frame if (frame.shape[1], frame.shape[0]) == size else cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
     ok, jpeg = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
         raise ValueError("JPEG compression failed")
@@ -91,7 +91,8 @@ class H264Encoder:
 
     def encode(self, frame: np.ndarray) -> Optional[Encoded]:
         started = time.perf_counter()
-        resized = cv2.resize(frame, self._size, interpolation=cv2.INTER_AREA)
+        resized = (frame if (frame.shape[1], frame.shape[0]) == self._size
+                   else cv2.resize(frame, self._size, interpolation=cv2.INTER_AREA))
         picture = self._av.VideoFrame.from_ndarray(resized, format="bgr24").reformat(format="yuv420p")
         picture.pts = self._pts
         self._pts += 1

@@ -29,24 +29,24 @@ class FakeScene:
 
 def test_resolve_maps_names_to_keys():
     assert control.resolve("camera flip") == (["1", "f"], None)
-    assert control.resolve("Storage SWAP") == (["4", "r"], None)
+    assert control.resolve("stresstest run") == (["2", " "], None)
     assert control.resolve("summary") == (["0"], None)
-    assert control.resolve("call")[0] == ["5"]
+    assert "Dùng" in control.resolve("meter cut")[1]
     assert "Dùng" in control.resolve("camera explode")[1]
     assert "Dùng" in control.resolve("toaster flip")[1]
 
 
 def test_remote_switches_scene_then_presses_the_key(tmp_path):
-    scenes = [FakeScene(str(k)) for k in range(1, 6)]
+    scenes = [FakeScene("1"), FakeScene("2")]
     window = shell.Shell(scenes, {}, "model")
     window._enter(0)
     log = run_log.start(tmp_path, "showcase", "test")
     try:
-        assert window.remote("firmware install", "10.0.0.7:5000") == "cảnh 3 nhận u"
+        assert window.remote("stresstest run", "10.0.0.7:5000") == "cảnh 2 nhận  "
     finally:
         run_log.finish()
-    assert window.scene.key == "3" and scenes[2].keys == ["u"]
-    assert "10.0.0.7:5000: firmware install -> cảnh 3 nhận u" in log.path.read_text(encoding="utf-8")
+    assert window.scene.key == "2" and scenes[1].keys == [" "]
+    assert "10.0.0.7:5000: stresstest run -> cảnh 2 nhận  " in log.path.read_text(encoding="utf-8")
 
 
 def test_a_command_travels_through_the_port_and_back():

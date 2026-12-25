@@ -7,8 +7,8 @@ from typing import Callable, List, Optional
 from . import framing, gcm_model, run_log
 from .packet_file import Packet
 from .protocol import (
-    BURST_MESSAGES, CMD_ACKS, CMD_NAMES, CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BYTES, RESP_AUTH_TAG,
-    RESP_CIPHERTEXT, RESP_NAMES, RESP_VERIFY_RESULT, build_packet,
+    BURST_MESSAGES, CMD_ACKS, CMD_LOAD_PLAINTEXT, CMD_NAMES, CMD_START_DECRYPT, CMD_START_ENCRYPT, MAX_DATA_BYTES,
+    RESP_AUTH_TAG, RESP_CIPHERTEXT, RESP_NAMES, RESP_VERIFY_RESULT, build_packet,
 )
 
 _ENCRYPT_RESPONSES = (RESP_CIPHERTEXT, RESP_AUTH_TAG)
@@ -22,6 +22,8 @@ UART_RX_BUDGET = 1900
 # The FX2LP and the FPGA both stop the sender when full, and fx2_link fetches EP6 on its own thread
 FX2_RX_BUDGET = 1 << 30
 FT245_RX_BUDGET = FX2_RX_BUDGET  # Same for the FT232H FIFO modes and ft245_link
+# soc, socsw: TCP stops the kit while the PC is still sending, so unread replies must fit the socket buffers
+TCP_RX_BUDGET = 1 << 20
 _START_REPLY_BYTES = 2 + MAX_DATA_BYTES + 2 + 16 + 2 + 1  # CIPHERTEXT, AUTH_TAG and VERIFY_RESULT at most
 MAX_REPORTED_DIFFERENCES = 5
 
@@ -30,10 +32,11 @@ MAX_REPORTED_DIFFERENCES = 5
 class Preset:
     """One --link choice."""
     label: str
-    transport: str  # "uart", "fx2", "ft232h" (SPI), "ft245" or "ft245a" (FT232H FIFO, sync or async)
+    transport: str  # "uart", "fx2", "ft232h" (SPI), "ft245" or "ft245a" (FT232H FIFO, sync or async), "tcp" (SoC)
     baud: int = 0
     uart_clk_mhz: float = 0.0  # Non-zero: UART on its own clock, as in aes_uart_12m_top
     sclk_mhz: float = 0.0
+    tcp_port: int = 0  # "tcp": port of kit/soc_server on the kit's Linux
 
 
 LINKS = {
@@ -42,6 +45,8 @@ LINKS = {
     "spi30": Preset("SPI 30 MHz qua FT232H", "ft232h", sclk_mhz=30.0),
     "ft245": Preset("USB 2.0 qua FT232H, FIFO đồng bộ 60 MHz", "ft245"),
     "ft245a": Preset("USB 2.0 qua FT232H, FIFO bất đồng bộ", "ft245a"),
+    "soc": Preset("SoC: IP AES-GCM qua FIC0, LAN", "tcp", tcp_port=5000),
+    "socsw": Preset("SoC: phần mềm trên RISC-V U54 (OpenSSL, golden), LAN", "tcp", tcp_port=5001),
 }
 
 
@@ -53,6 +58,7 @@ class Options:
     timeout: float = 3.0
     ftdi_url: str = "ftdi://ftdi:232h/1"
     fx2_id: str = "04b4:8613"
+    soc_host: str = "169.254.36.90"
 
 
 @dataclass
@@ -85,15 +91,20 @@ def read_reply(receive: Callable[[], Packet], cmd: int) -> List[Packet]:
         expected = _DECRYPT_RESPONSES if cmd == CMD_START_DECRYPT else _ENCRYPT_RESPONSES
 
     responses = []
-    while len(responses) < len(expected):
+    position = 0
+    while position < len(expected):
         got, data = receive()
         if cmd == CMD_START_DECRYPT and not responses and got == RESP_AUTH_TAG:
             expected = _REJECTED_RESPONSES
-        want = expected[len(responses)]
+        if got == RESP_CIPHERTEXT and responses and responses[-1][0] == RESP_CIPHERTEXT:
+            responses.append((got, data))  # soc, socsw: a message longer than one packet
+            continue
+        want = expected[position]
         if got != want:
             raise ValueError(f"expected {RESP_NAMES[want]}, received "
                              f"{RESP_NAMES.get(got, 'UNKNOWN')} (0x{got:02X}) {data.hex()}")
         responses.append((got, data))
+        position += 1
     return responses
 
 
@@ -134,7 +145,10 @@ def transfer(client, packets: List[Packet], on_chunk: Optional[Callable[[int], N
 
 def reply_bytes(packets: List[Packet]) -> int:
     """Most bytes the IP can answer to these packets."""
-    return sum(2 if cmd in CMD_ACKS else _START_REPLY_BYTES for cmd, _ in packets)
+    # Each LOAD_PLAINTEXT past the first of a message (soc, socsw only) adds one more CIPHERTEXT
+    extra = max(0, sum(cmd == CMD_LOAD_PLAINTEXT for cmd, _ in packets)
+                - sum(cmd in (CMD_START_ENCRYPT, CMD_START_DECRYPT) for cmd, _ in packets))
+    return sum(2 if cmd in CMD_ACKS else _START_REPLY_BYTES for cmd, _ in packets) + extra * (2 + MAX_DATA_BYTES)
 
 
 def stream(client, packets: List[Packet], on_chunk: Optional[Callable[[int], None]] = None,
@@ -278,6 +292,8 @@ def open_channel(link: str, sim: Optional[str], options: Options, key: bytes):
     """Opens what --link and --sim name. `key` only tells the UART client its key size."""
     preset = LINKS[link]
     window = options.window
+    if preset.transport == "tcp" and sim in ("rtl", "emu"):
+        raise ValueError(f"{link} chạy trên kit, không có mô phỏng RTL hay emu: bỏ --sim hoặc dùng --sim model")
     if sim == "model":
         return ModelChannel()
     if sim == "rtl":
@@ -297,6 +313,14 @@ def open_channel(link: str, sim: Optional[str], options: Options, key: bytes):
         return HardwareChannel(f"{preset.label}, {options.fx2_id}", client,
                                lambda client, packets, on_chunk: stream(client, packets, on_chunk, window,
                                                                         FX2_RX_BUDGET))
+
+    if preset.transport == "tcp":
+        from . import soc_link
+        client = soc_link.SocLink(options.soc_host, preset.tcp_port, options.timeout)
+        run_log.event("port", f"soc_server {client.port}, timeout {options.timeout} s")
+        return HardwareChannel(f"{preset.label}, {client.port}", client,
+                               lambda client, packets, on_chunk: soc_link.exchange_bulk(client, packets, on_chunk,
+                                                                                        window))
 
     if preset.transport in ("ft245", "ft245a"):
         from . import ft245_link
